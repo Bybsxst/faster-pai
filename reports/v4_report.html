@@ -1,0 +1,176 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>三条加速路径实测总报告</title>
+<style>
+:root{--bg:#0b0f14;--card:#151b23;--line:#262f3d;--txt:#e6edf3;--dim:#8b949e;
+ --acc:#58d1c1;--acc2:#f0b429;--bad:#ff7b72;--ok:#3fb950}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#070a0e,#0b0f14 40%);color:var(--txt);
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ line-height:1.7;padding:18px 12px 60px}
+.wrap{max-width:960px;margin:0 auto}
+header{text-align:center;padding:24px 12px 14px}
+h1{font-size:21px;margin:0 0 6px}.sub{color:var(--dim);font-size:13px}
+.v{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);
+ border-radius:14px;padding:18px 16px;margin:16px 0}
+.v .big{font-size:17px;font-weight:800;color:var(--acc);margin-bottom:6px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:12px;margin:16px 0}
+.m{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center}
+.m .n{font-size:19px;font-weight:800;color:var(--acc)}.m .k{font-size:12px;color:var(--dim);margin-top:4px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 14px;margin:16px 0}
+h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+h2::before{content:"";width:4px;height:16px;background:var(--acc);border-radius:2px}
+.t{width:100%;border-collapse:collapse;font-size:11.5px;font-family:Consolas,monospace}
+.t th,.t td{border:1px solid var(--line);padding:5px 6px;vertical-align:top}
+.t th{background:#1c2430;color:var(--dim)}.t tr:nth-child(even){background:#131922}
+.hi{color:var(--acc);font-weight:700}.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:700}
+code{background:#0b0f14;padding:1px 5px;border-radius:4px;color:var(--acc)}
+.cmp{background:#0b0f14;border:1px solid var(--line);border-radius:12px;padding:14px;
+ font-family:Consolas,monospace;font-size:12px;color:#c9d1d9;white-space:pre;overflow-x:auto}
+.warn{border-left:3px solid var(--bad);background:rgba(255,123,114,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+.note{border-left:3px solid var(--acc2);background:rgba(240,180,41,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+footer{text-align:center;color:#5a6472;font-size:11.5px;margin-top:26px}</style></head><body><div class="wrap">
+<header><h1>三条加速路径，全部实测否决</h1>
+<div class="sub">radix-8 蝶形融合 · Bailey 4-step 分块转置 · π bs 尺寸调参</div></header>
+
+<div class="v"><div class="big">结论：默认内核不动，π 1 亿位仍是 18.9 秒</div>
+<div style="font-size:13.5px;color:#c9d1d9">
+三条路都实现了、都跑通了、都逐位校验过，<b>但没有一条能让 π 更快</b>：
+<br>① <b>radix-8</b>（一次遍历 3 级）：单轮曾出现 1.506x 的漂亮数字，4 轮严格交替后
+<b>双模 8 个规模全败（几何 0.839x）</b>，单模 N=2^24 仅打平。
+<br>② <b>Bailey 4-step</b>：8×8 分块转置确实快 <b>2.35~2.73x</b>，但完整卷积仍只有 radix-4 的
+<b>0.43~0.47x</b>；分项证明「即使转置与 bitrev 全消，上界仍慢 <b>1.238x</b>」—— 结构性否决。
+<br>③ <b>bs 尺寸调参</b>：FLINT 的 np2 路径在 133817→437947 limbs 区间耗时平滑无台阶，
+而 Rust 必须补齐到 2 的幂，<b>平均浪费 1.371x</b>，不存在反超段。
+<br><br><code>pai_final</code> md5 <code>97496405a33c</code> 未变，pai 仍为 <b>2.7.3</b>。
+</div></div>
+
+<div class="metrics">
+<div class="m"><div class="n">0.839x</div><div class="k">radix-8 双模<br>几何平均</div></div>
+<div class="m"><div class="n">0.43~0.47x</div><div class="k">4-step 卷积<br>vs radix-4</div></div>
+<div class="m"><div class="n">2.35~2.73x</div><div class="k">8×8 分块转置<br>唯一正面项</div></div>
+<div class="m"><div class="n">1.238x</div><div class="k">4-step 最优上界<br>仍慢 24%</div></div>
+<div class="m"><div class="n">1.371x</div><div class="k">Rust 2幂补齐<br>平均惩罚</div></div>
+<div class="m"><div class="n">39 / 39</div><div class="k">自检全过<br>逐位一致</div></div>
+</div>
+
+<section><h2>零、先测量：radix-4 每一级的耗时分布</h2>
+<p style="font-size:13.5px;color:#c9d1d9">给 <code>ntt_dif4_ifma</code> 加分级计时
+（<code>./rust_ntt stage4</code>，N=2^22）：</p>
+<table class="t"><tr><th>k</th><th>q</th><th>耗时 ms</th><th>占比</th><th>路径</th></tr><tr><td>22</td><td>1048576</td><td>20.86</td><td>9.5%</td><td>向量</td></tr><tr><td>20</td><td>262144</td><td>19.71</td><td>9.0%</td><td>向量</td></tr><tr><td>18</td><td>65536</td><td>19.25</td><td>8.8%</td><td>向量</td></tr><tr><td>16</td><td>16384</td><td>18.87</td><td>8.6%</td><td>向量</td></tr><tr><td>14</td><td>4096</td><td>19.24</td><td>8.8%</td><td>向量</td></tr><tr><td>12</td><td>1024</td><td>19.51</td><td>8.9%</td><td>向量</td></tr><tr><td>10</td><td>256</td><td>20.82</td><td>9.5%</td><td>向量</td></tr><tr><td>8</td><td>64</td><td>22.93</td><td>10.5%</td><td>向量</td></tr><tr><td>6</td><td>16</td><td>19.25</td><td>8.8%</td><td>向量</td></tr><tr><td>4</td><td>4</td><td>19.12</td><td>8.7%</td><td>标量 q&lt;8</td></tr><tr><td>2</td><td>1</td><td>19.80</td><td>9.0%</td><td>标量 q&lt;8</td></tr></table>
+<div class="note"><b>每级耗时恒定在 18.87~22.93 ms，与 q（跨度）完全无关。</b>
+这有三重含义：<br>
+· 总时间 ∝ 全量遍历<b>趟数</b>，不是算术量 → 减趟数（radix-4/8）才是正路；<br>
+· <b>跨步访问在本机根本不痛</b> → 4-step「改善局部性」的动机不成立；<br>
+· 标量小-q 级占 17.7%，但耗时与向量级<b>相同</b> → 把那两级向量化收益是零，
+这直接否掉了「蝶形内部再补 SIMD」的一类想法。</div></section>
+
+<section><h2>一、radix-8：一次遍历完成 3 级</h2>
+<p style="font-size:13.5px;color:#c9d1d9">把相邻 3 级 DIF/DIT 融进一次循环，8 个数据 zmm + 7 个 w zmm
+（15 个，寄存器放得下），趟数从 logN 降到 logN/3。这是「蝶形内部进一步 IFMA 融合」最直接的实现。
+奇数 logN 用标量单级兜底，N=2^9/10/12 与 conv_v2 逐元素一致，端到端 N=2^20/22/23/24 双模逐位一致 ✓。</p>
+<div class="cmp">单轮快速对照（单模）：
+  N=2^16  0.776x   N=2^20  0.905x   N=2^22  1.028x   <b>N=2^24  1.506x</b> ← 看起来很美
+
+4 轮严格交替、8 规模、取最小：
+  logN  mode     v2      vauto     v8     vauto/v8   v8胜
+   16   dual     6.78     6.44     8.85    0.727x     0/4
+   18   dual    27.02    28.27    30.53    0.926x     2/4
+   20   dual   123.02   121.64   162.82    0.747x     0/4
+   22   dual   652.34   547.53   650.42    0.842x     0/4
+   23   dual  1311.52  1084.28  1447.90    0.749x     0/4
+   24   dual  2591.49  2217.71  2568.48    0.863x     0/4
+   22   single  328.95   286.22   317.15    0.902x     0/4
+   24   single 1331.72  1164.64  1167.68    0.997x     3/4
+  几何平均 v2/v8 = 0.9291x | vauto/v8 = <b>0.8394x</b></div>
+<div class="warn"><b>又一个单轮测量骗局（项目里第 N 次）</b>：N=2^24 单模单轮的 1.506x
+在严格交替后变成 <b>0.997x（打平）</b>。双模下 8 个规模全败、慢 16~25%。
+根因：每趟做 3 级工作，15 个 zmm 同时活跃导致 spill，指令密度上升压过趟数收益。
+<b>stage4 的「减趟数有效」只在 radix-2→4 成立，radix-8 越过了拐点。</b></div>
+<p style="font-size:13px;color:var(--dim)">调试记录：首版 DIT8 的 w 索引错位（(V0,V1) 误用 w2[j]
+而非 w2[j+q]）与逆变换末尾重复出 Montgomery 域，自检立即 FAIL；修后 39 项全过。
+这两个都是「不报错、只给看似合理结果」的同族错误。</p></section>
+
+<section><h2>二、Bailey 4-step + 分块转置融合</h2>
+<p style="font-size:13.5px;color:#c9d1d9">先单独测转置本身。8×8 分块（512B 驻留 L1，
+连续 64B load/store + 标量重排）比朴素逐点转置：</p>
+<table class="t"><tr><th>N</th><th>数据量</th><th>分块 ms</th><th>朴素 ms</th><th>加速</th><th>正确性</th></tr><tr><td>1024</td><td>8.4 MB</td><td>2.75</td><td>7.51</td><td>2.734x</td><td>OK ✓</td></tr><tr><td>2048</td><td>33.6 MB</td><td>14.38</td><td>35.66</td><td>2.480x</td><td>OK ✓</td></tr><tr><td>4096</td><td>134.2 MB</td><td>59.72</td><td>140.61</td><td>2.354x</td><td>OK ✓</td></tr><tr><td>8192</td><td>536.9 MB</td><td>246.81</td><td>610.83</td><td>2.475x</td><td>OK ✓</td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9">这比早前报告「分块转置只快 1.06~1.23x」好得多，
+所以<b>「可能翻盘」的猜想值得实测</b>。完整实现了 4-step：N=N1·N2，
+T1 转置 → 行 NTT(N1) → twiddle W_N^{i2·k1} → T2 转置 → 行 NTT(N2)，
+逆变换反序；行 NTT 复用 <code>ntt_ifma</code>（自带 bitrev，输入输出均自然序）。
+正确性三层闭环：正变换 vs <b>朴素 DFT 逐元素</b> ✓、往返 ✓、卷积 vs conv_v2 ✓（N=2^6/8/10）。</p>
+<table class="t"><tr><th>logN</th><th>分块</th><th>radix-2</th><th>radix-4</th><th>4-step</th><th>r4/4step</th><th>正确性</th></tr><tr><td>16</td><td>256×256</td><td>2.74</td><td>2.90</td><td>6.24</td><td>0.465x</td><td>OK ✓</td></tr><tr><td>18</td><td>512×512</td><td>11.36</td><td>12.59</td><td>29.20</td><td>0.431x</td><td>OK ✓</td></tr><tr><td>20</td><td>1024×1024</td><td>53.27</td><td>53.63</td><td>122.45</td><td>0.438x</td><td>OK ✓</td></tr><tr><td>22</td><td>2048×2048</td><td>273.38</td><td>234.48</td><td>503.28</td><td>0.466x</td><td>OK ✓</td></tr><tr><td>24</td><td>4096×4096</td><td>1137.36</td><td>980.83</td><td>2104.75</td><td>0.466x</td><td>OK ✓</td></tr></table>
+<div class="cmp">同窗口交替分项（N=2^22，4 轮取最小）：
+  T1 转置      13.92 ms (10.5%)   行NTT(N1)  51.32 ms (38.6%)
+  twiddle       3.77 ms ( 2.8%)   T2 转置    15.60 ms (11.7%)
+  行NTT(N2)    48.28 ms (36.3%)   朴素 DIF 正变换  76.19 ms
+
+  4step / 朴素              = 1.744x
+  消掉 2 次转置             = 1.357x   ← 仍慢 36%
+  再消掉行 NTT 的 bitrev   = 1.238x   ← 上界仍慢 24%</div>
+<div class="warn"><b>结构性否决，不是实现问题</b>：4-step <b>不减少 NTT 级数</b>，
+只是把跨步访问换成连续访问 + 额外转置趟数。而 stage4 已证明「每级耗时与跨度无关」，
+局部性改善在本机零收益；twiddle 是净多的一趟，分批 NTT 还有固定循环开销。
+即使把转置与 bitrev <b>全部免费消掉</b>，上界仍慢 24%。
+这也解释了 FLINT 为何用 <code>VEC4D_TRANSPOSE</code> 在 SIMD 寄存器内融合 4×4 转置、
+并刻意省略最终转置 —— 它消的是成本，不是加了新收益。</div></section>
+
+<section><h2>三、π bs 乘法尺寸调参</h2>
+<p style="font-size:13.5px;color:#c9d1d9">复刻 Chudnovsky 二进制分裂的尺寸递推
+（校准到 d=1e8、7,051,368 项、每项 70.6656 bits、BPT=47.1104），共 <b>1,048,572 次乘法</b>。
+四类乘法的操作数<b>不等长且随深度指数衰减</b>：</p>
+<table class="t"><tr><th>depth</th><th>节点数</th><th>P=Pl·Pr</th><th>Q=Ql·Qr</th><th>t1=Qr·Tl</th><th>t2=Pl·Tr</th></tr><tr><td>0</td><td>1</td><td>249.1×166.1</td><td>249.1×166.1</td><td>166.1×249.1</td><td>249.1×166.1</td></tr><tr><td>1</td><td>2</td><td>124.6×103.8</td><td>124.6×103.8</td><td>103.8×124.6</td><td>124.6×103.8</td></tr><tr><td>2</td><td>4</td><td>62.3×57.1</td><td>62.3×57.1</td><td>57.1×62.3</td><td>62.3×57.1</td></tr><tr><td>4</td><td>16</td><td>15.6×15.2</td><td>15.6×15.2</td><td>15.2×15.6</td><td>15.6×15.2</td></tr><tr><td>8</td><td>256</td><td>1.0×1.0</td><td>1.0×1.0</td><td>1.0×1.0</td><td>1.0×1.0</td></tr></table>
+<p style="font-size:13px;color:var(--dim)">单位 Mbit。Rust 要求变换长度 N 是 2 的幂、
+操作数按 n/2 个 41-bit limb 填充；FLINT 的 fft_small 有 np2 路径，不要求 2 的幂。</p>
+<div class="cmp">Rust 2 幂补齐惩罚（全树按乘法次数加权）：
+  平均 <b>1.371x</b>   最坏 1.382x   （理论区间 [1,2)，均匀对数期望 ~1.44x）
+  FLINT 段（>1024 limbs）16,380 次乘法 → 平均 1.380x，只需 12 个不同 2 幂 N
+  （表可以摊销，但尺寸浪费是固定的）
+
+FLINT 不规则尺寸实测（133817→437947 limbs，3 次取最小）：
+  an      gmp ms   flint ms   GMP/FLINT
+  133817   52.640   13.354     3.942x
+  170312   75.406   19.389     3.889x
+  206808   81.278   21.123     3.848x
+  243304   88.623   25.750     3.442x
+  267634  124.219   28.295     4.390x
+  304130  148.428   33.483     4.433x
+  340625  159.817   41.669     3.835x
+  389286  158.034   43.311     3.649x
+  437947  198.714   47.803     4.157x
+  → FLINT 耗时随尺寸<b>平滑增长，无 2 幂台阶</b>（np2 自适应 ✓），全部逐位一致 OK</div>
+<div class="note"><b>没有反超段</b>：Rust 对同一 2 幂 N 的耗时与输入实际长度无关，
+在 bs 的每个尺寸区间都背着 1.38x 的固定浪费；而 FLINT 恰好按实际尺寸伸缩。
+叠加内核本身在 π 顶层规模慢 FLINT 3.2x，Rust 在 bs 的任何深度都追不上。
+「尺寸参差」是 FLINT 的优势，不是它的破绽。</div></section>
+
+<section><h2>四、总体判定与当前状态</h2>
+<table class="t"><tr><th>路径</th><th>核心数字</th><th>判定</th></tr><tr><td>① radix-8 蝶形融合</td><td>双模几何 0.839x；单模 N=2^24 仅 0.997x</td><td><span class="bad">否决</span></td></tr><tr><td>② Bailey 4-step + 分块转置</td><td>卷积 0.43~0.47x；最优上界仍 1.238x</td><td><span class="bad">结构性否决</span></td></tr><tr><td>③ bs 尺寸调参</td><td>Rust 补齐 1.371x；FLINT np2 无台阶</td><td><span class="bad">无反超段</span></td></tr><tr><td>附带：8×8 分块转置</td><td>2.35~2.73x vs 朴素</td><td><span class="hi">正面但不足以救 4-step</span></td></tr><tr><td>附带：stage4 分级</td><td>每级恒定、与跨度无关</td><td><span class="hi">解释了前两条为何必然失败</span></td></tr></table>
+<div class="cmp">pai 2.7.3 / pai_final  md5 97496405a33c81df8725930ece804cfa  —— 零改动
+π 1 亿位：干净窗口 18.87 / 19.22 / 18.96 s，Python 端到端约 19.1 s
+累计 93.38 s → 约 18.9 s（≈4.95x），峰值内存约 2.38 GB / 4 GB 配额
+默认内核仍是 vauto（logN≥22 走 radix-4，小尺寸走 v2）</div>
+<div class="note"><b>这一轮最值钱的两条</b>：<br>
+1. <b>「单轮 1.5x」不等于提速</b> —— 严格交替 A/B 把它打回 0.997x。
+这和项目里 <code>pard=</code> off-by-one、flintmin 门槛、缓存假收益是同一族，
+防御办法只有「同窗口交替 + 逐轮记录胜率」。<br>
+2. <b>先画出优化生效的边界再决定实现深度</b> —— stage4 一张分级表同时预告了
+radix-8 会越过拐点、4-step 的局部性动机不成立。若直接实现完整 4-step 再调参，
+要多花几轮才知道答案是「结构上不可能」。</div></section>
+
+<section><h2>五、交付与复现</h2>
+<table class="t"><tr><th>文件</th><th>说明</th></tr><tr><td><code>rust_ntt/main.rs</code></td><td>2310 行：v1~v8 全路径、radix-8、完整 4-step、39 项自检、8 类基准</td></tr><tr><td><code>rust_ntt/bs_sizes.py</code></td><td>bs 尺寸递推模拟器 + Rust 补齐惩罚计算</td></tr><tr><td><code>rust_ntt/flint_size_bench.c</code></td><td>不规则尺寸 GMP/FLINT 基准（独立，不依赖文件）</td></tr><tr><td><code>rust_ntt/v4_bench_data.csv</code></td><td>本轮全部原始数字（5 条 track）</td></tr><tr><td><code>rust_ntt/build.sh</code></td><td>一键编译 + 11 项验证</td></tr><tr><td><code>rust_ntt_v4_report.html</code></td><td>本报告</td></tr><tr><td><code>rust_ntt_v4_sources.zip</code></td><td>完整源码包（含 v1/v2/v3 三份历史报告）</td></tr></table>
+<div class="cmp">rustc 1.100.1 -O -C target-cpu=native -C lto=fat -C codegen-units=1
+./rust_ntt selftest                 # 39 项
+./rust_ntt stage4 / trans          # 分级诊断 / 转置吞吐
+./rust_ntt fsselftest / fsbench / fsbreak   # 4-step 正确性 / 性能 / 分项
+./rust_ntt bigint 24 39 ifma dual v8        # radix-8（实验开关，默认不启用）
+python3 bs_sizes.py                # bs 尺寸直方图
+./flint_size_bench 243304 238236  # 任意不规则尺寸
+objdump -d rust_ntt | grep -c vpmadd52luq   # 889</div></section>
+
+<footer>Rust 1.100.1 · AVX-512 IFMA52 · π 二进制零改动 · 2026-12-04</footer>
+</div></body></html>
