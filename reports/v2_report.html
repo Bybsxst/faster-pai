@@ -1,0 +1,145 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Rust IFMA NTT v2 优化报告</title>
+<style>
+:root{--bg:#0b0f14;--card:#151b23;--line:#262f3d;--txt:#e6edf3;--dim:#8b949e;
+ --acc:#58d1c1;--acc2:#f0b429;--bad:#ff7b72;--ok:#3fb950;}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#070a0e,#0b0f14 40%);color:var(--txt);
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ line-height:1.7;padding:18px 12px 60px}
+.wrap{max-width:960px;margin:0 auto}
+header{text-align:center;padding:24px 12px 14px}
+h1{font-size:21px;margin:0 0 6px}.sub{color:var(--dim);font-size:13px}
+.v{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);
+ border-radius:14px;padding:18px 16px;margin:16px 0}
+.v .big{font-size:17px;font-weight:800;color:var(--acc);margin-bottom:6px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:12px;margin:16px 0}
+.m{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center}
+.m .n{font-size:19px;font-weight:800;color:var(--acc)}.m .k{font-size:12px;color:var(--dim);margin-top:4px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 14px;margin:16px 0}
+h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+h2::before{content:"";width:4px;height:16px;background:var(--acc);border-radius:2px}
+.t{width:100%;border-collapse:collapse;font-size:11.5px;font-family:Consolas,monospace}
+.t th,.t td{border:1px solid var(--line);padding:5px 6px;vertical-align:top}
+.t th{background:#1c2430;color:var(--dim)}.t tr:nth-child(even){background:#131922}
+.hi{color:var(--acc);font-weight:700}.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:700}
+code{background:#0b0f14;padding:1px 5px;border-radius:4px;color:var(--acc)}
+.cmp{background:#0b0f14;border:1px solid var(--line);border-radius:12px;padding:14px;
+ font-family:Consolas,monospace;font-size:12px;color:#c9d1d9;white-space:pre;overflow-x:auto}
+.warn{border-left:3px solid var(--bad);background:rgba(255,123,114,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+.note{border-left:3px solid var(--acc2);background:rgba(240,180,41,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+footer{text-align:center;color:#5a6472;font-size:11.5px;margin-top:26px}</style></head><body><div class="wrap">
+<header><h1>Rust IFMA NTT v2：1.69x，双模大尺寸反超 GMP</h1>
+<div class="sub">找到上一轮完全没看见的大头：bitrev 占 30%+，收尾全是标量</div></header>
+
+<div class="v"><div class="big">结论：内核再快 1.687x，但 π 仍然不会变快</div>
+<div style="font-size:13.5px;color:#c9d1d9">
+上一轮交付 v1 时判定「已贴带宽、无可榨」—— <b>这个判断是错的</b>。
+加分阶段计时后发现 v1 单模卷积里 <b>bitrev×2 独占 30.2%</b>（N=2^22 时 120 ms，
+而两次正 NTT 才 70 ms），且 <code>to_mont / 点乘 / from_mont / inv_n</code> 全是标量逐元素。
+把这几处全修掉，v1 → v2 <b>几何平均 1.687x</b>，8 个规模 4/4 全胜、逐位一致。
+双模 N=2^18/20/22 已<b>反超 GMP</b>（1.045 / 1.253 / 1.118x）。
+但仍只有 FLINT 的 <b>0.18~0.40x</b>，所以接入 π 只会更慢 —— <b>pai 二进制一行未改</b>。
+</div></div>
+
+<div class="metrics">
+<div class="m"><div class="n">1.687x</div><div class="k">v1 → v2<br>几何平均</div></div>
+<div class="m"><div class="n">8 / 8</div><div class="k">规模 4/4 全胜<br>逐位一致</div></div>
+<div class="m"><div class="n">30.2%</div><div class="k">bitrev×2 占比<br>N=2^22 硬测</div></div>
+<div class="m"><div class="n">1.253x</div><div class="k">双模 N=2^20<br>快过 GMP</div></div>
+<div class="m"><div class="n">1.16x</div><div class="k">共享前向变换<br>成对卷积</div></div>
+<div class="m"><div class="n">0</div><div class="k">π 计算代码<br>改动</div></div>
+</div>
+
+<section><h2>一、决定性诊断：bitrev 是隐形大头</h2>
+<p style="font-size:13.5px;color:#c9d1d9">给 v1 的 <code>conv_one</code> 逐段加计时器
+（<code>./rust_ntt phases</code>），单模卷积：</p>
+<table class="t"><tr><th>logN</th><th>to_mont</th><th>bitrev×2</th><th>2×正NTT</th><th>点乘</th><th>逆NTT</th><th>from_mont</th><th>合计</th></tr><tr><td>16</td><td>0.31</td><td>0.76</td><td>0.28</td><td>0.13</td><td>1.22</td><td>0.06</td><td>2.76</td></tr><tr><td>18</td><td>1.54</td><td>3.62</td><td>1.41</td><td>0.52</td><td>5.35</td><td>0.25</td><td>12.69</td></tr><tr><td>20</td><td>5.47</td><td>18.67</td><td>7.96</td><td>2.20</td><td>25.14</td><td>1.02</td><td>60.45</td></tr><tr><td>22</td><td>21.91</td><td><span class="hi">120.04</span></td><td>70.42</td><td>8.73</td><td>171.70</td><td>4.05</td><td>396.85</td></tr></table>
+<div class="warn"><b>N=2^22 时 bitrev×2 = 120.04 ms，占合计 30.2%</b>，而两次正 NTT 才 70.42 ms。
+逆变换内部还有第 3 次 bitrev 未单独剥离，真实占比更高。
+原因：bitrev 是 O(n) <b>随机置换</b>，数组超出 LLC 后每次访问都可能 miss；
+NTT 蝶形至少是分块连续访问。<b>此前所有「带宽已到顶」的推算都漏了这一项</b>，
+因为它藏在 <code>ntt()</code> 里没被单独计时 —— 和当年找到 <code>10^(2d)</code> 那 1.6 秒是同一条规律。</div></section>
+
+<section><h2>二、v2 的四项改动</h2>
+<table class="t"><tr><th>#</th><th>改动</th><th>机制</th></tr><tr><td>A</td><td><b>DIF 正 + DIT 逆配对</b></td><td>正变换输出位反序、逆变换输入位反序，中间点乘逐元素与顺序无关 → <b>消掉全部 3 次 bitrev</b>（双模 6 次）</td></tr><tr><td>B</td><td><b>收尾全向量化</b></td><td><code>to_mont / 点乘 / from_mont / inv_n</code> 从标量逐元素改成 8 路 <code>mul8_fast</code></td></tr><tr><td>C</td><td><b>累加式 REDC</b></td><td><code>vpmadd52huq</code> 支持 c+(a*b)&gt;&gt;52，把 <code>hi + mp_hi</code> 合并成一条指令（6 madd+2 add → 4 madd+1 add+1 shift）</td></tr><tr><td>D</td><td><b>CRT 向量化</b></td><td>用 3 次 IFMA Montgomery 乘消掉 <code>u128 % u64</code>，104 位积由 madd52lo/hi 直接给出</td></tr></table>
+<div class="note">D 项实测只有 <b>1.038x</b>（4 规模，wins 2/3、1/3、1/3、3/3）——
+<b>噪声边缘，不夸大</b>。根因：<code>u128 % u64</code> 的分母是编译期常量，
+GCC/LLVM 早已优化成乘法倒数，本来就不慢。保留它是因为顺带修了一个真 bug（见§六）。</div></section>
+
+<section><h2>三、v1 → v2 严格交替 A/B（4 轮，取最小）</h2>
+<table class="t"><tr><th>logN</th><th>模式</th><th>v1 (ms)</th><th>v2 (ms)</th><th>v1/v2</th><th>胜率</th></tr><tr><td>16</td><td>单模</td><td>3.34</td><td>2.30</td><td>1.455x</td><td>4/4</td></tr><tr><td>18</td><td>单模</td><td>15.46</td><td>9.57</td><td>1.615x</td><td>4/4</td></tr><tr><td>20</td><td>单模</td><td>69.25</td><td>41.16</td><td>1.682x</td><td>4/4</td></tr><tr><td>22</td><td>单模</td><td>385.01</td><td>223.21</td><td>1.725x</td><td>4/4</td></tr><tr><td>16</td><td>双模</td><td>6.57</td><td>3.91</td><td>1.679x</td><td>4/4</td></tr><tr><td>18</td><td>双模</td><td>28.58</td><td>16.34</td><td>1.749x</td><td>4/4</td></tr><tr><td>20</td><td>双模</td><td>127.21</td><td>69.67</td><td><span class="hi">1.826x</span></td><td>4/4</td></tr><tr><td>22</td><td>双模</td><td>771.67</td><td>429.99</td><td>1.795x</td><td>4/4</td></tr></table>
+<p style="font-size:13px;color:var(--dim)">几何平均 <b class="hi">1.6871x</b>；
+19 项自检全过；4 组端到端与 GMP / FLINT <b>逐位一致 ✓</b>；
+峰值内存不变（双模 334 MB / 单模 223 MB）。</p></section>
+
+<section><h2>四、端到端：双模大尺寸已反超 GMP</h2>
+<table class="t"><tr><th>logN</th><th>模式</th><th>Rust v2</th><th>GMP</th><th>FLINT</th><th>GMP/v2</th><th>FLINT/v2</th></tr><tr><td>16</td><td>单模</td><td>2.18</td><td>1.65</td><td>0.51</td><td>0.758x</td><td>0.234x</td></tr><tr><td>18</td><td>单模</td><td>9.13</td><td>6.60</td><td>2.13</td><td>0.723x</td><td>0.233x</td></tr><tr><td>20</td><td>单模</td><td>41.42</td><td>34.69</td><td>9.41</td><td>0.838x</td><td>0.227x</td></tr><tr><td>22</td><td>单模</td><td>219.63</td><td>120.68</td><td>38.91</td><td>0.549x</td><td>0.177x</td></tr><tr><td>16</td><td>双模</td><td>4.10</td><td>3.67</td><td>1.43</td><td>0.896x</td><td>0.349x</td></tr><tr><td>18</td><td>双模</td><td>16.84</td><td>17.60</td><td>6.43</td><td><span class="hi">1.045x</span></td><td>0.382x</td></tr><tr><td>20</td><td>双模</td><td>74.20</td><td>92.95</td><td>29.42</td><td><span class="hi">1.253x</span></td><td>0.397x</td></tr><tr><td>22</td><td>双模</td><td>406.69</td><td>454.64</td><td>116.24</td><td><span class="hi">1.118x</span></td><td>0.286x</td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9">v1 时双模只有 GMP 的 0.47~0.69x；
+v2 在 N≥2^18 全部反超。<b>但 FLINT 仍快 2.5~5.7x</b>，所以
+「换成 Rust 内核让 π 更快」依然不成立 —— 这是内核层面的进展，不是 π 的进展。</p></section>
+
+<section><h2>五、最后一个结构杠杆：共享前向变换</h2>
+<p style="font-size:13.5px;color:#c9d1d9">π 的二进制分裂里 <code>Q=Ql·Qr</code> 与
+<code>t1=Qr·Tl</code> 共享 <code>Qr</code>。独立做两次要 6 次变换，共享 a 的正变换只要 5 次，
+理论省 1/6 = <b>1.167x</b>。FLINT 上这个尝试是 0.84x（公开 API 打断了融合驱动），
+我们自己的内核没有这个问题：</p>
+<div class="cmp">第一版：把 a 的前向变换 clone 两份 → 实测 1.038~1.118x（clone 全量拷贝吃掉收益）
+改　版：原地覆盖 b = a·b、c = a·c，a 保持不动 → 零拷贝
+
+logN   独立(ms)   共享(ms)    加速      正确性
+14       0.72       0.66      1.083x     OK ✓
+16       3.47       2.90      1.198x     OK ✓
+18      14.56      12.56      1.159x     OK ✓
+20      65.90      59.44      1.109x     OK ✓
+复测两次：大尺寸 1.109~1.197x，稳定接近理论 1.167x</div>
+<div class="note"><b>这是本轮最干净的一条</b>：理论上该赢的优化没赢，
+先查有没有自己加的隐性全量拷贝 —— 和「去掉 libgomp 自旋」「去掉 omp critical」是同一类。</div></section>
+
+<section><h2>六、修掉一个静默 bug（第 17 次同族）</h2>
+<p style="font-size:13.5px;color:#c9d1d9">标量 CRT 里 <code>r1 ∈ [0, p1)</code>，
+而 <code>p1 − p2 = 1,841,838,208</code>，所以 <code>r1</code> 有可能 <b>≥ p2</b>。
+原代码直接算 <code>r2 + p2 − r1</code> 会 <b>u64 下溢</b>，不崩溃、不报错，只给错答案。
+触发概率约 4×10⁻⁷，n=2^22 时期望约 1.7 次 —— 此前 16 组测试只是运气好没撞上。</p>
+<div class="cmp">修复：先 r1r = r1 ≥ p2 ? r1−p2 : r1，再做模减
+验证：selftest 构造 s1v[7] = p2+12345、s1v[8] = p2+1 强制触发
+      crt_fast vs 标量 CRT 逐元素一致 → OK ✓</div>
+<p style="font-size:13px;color:var(--dim)">其余坑：Rust <code>#[target_feature]</code> 不能配
+<code>#[inline(always)]</code>；格式串 <code>.3f</code> 是 C 写法，Rust 要 <code>.3</code>；
+编译失败时旧二进制照常跑（这次每轮都先 <code>rm -f</code>）。</p></section>
+
+<section><h2>七、为什么这是地板</h2>
+<div class="cmp">v2 双模细分（N=2^22，3 次取最小）：
+  2×conv_v2 = 458.09 ms (90.3%)   CRT = 33.18 ms (6.5%)   carry = 16.10 ms (3.2%)
+
+带宽账：N=2^22，单数组 33.6 MB
+  双模 6 变换 × 22 级 = 132 趟 × 67 MB/趟 = 8.9 GB
+  19.6 GB/s 理论下限 452 ms  →  实测 2×conv_v2 458 ms（占用 98.7%）</div>
+<p style="font-size:13.5px;color:#c9d1d9">消掉 bitrev 后，剩下的 <b>90% 就是纯 NTT 流式扫描</b>，
+已经贴着单核带宽上限。加宽向量、加线程、改素数个数都动不了它；
+能减趟数的只剩 Bailey 4-step，而它此前已实测否决（0.63~0.77x，
+FLINT 源码本身已用寄存器转置融合行列变换）。</p>
+<div class="warn"><b>诚实的边界</b>：CRT 向量化的 1.038x 与共享变换的 1.16x 是
+<b>不同场景、不可连乘</b>到 1.687x 上。共享变换只对「成对同尺寸乘法」成立，
+π 的 bs 里操作数尺寸参差，能否用上还需逐个节点核对 —— <b>本轮没有接入 π</b>。</div></section>
+
+<section><h2>八、交付与复现</h2>
+<table class="t"><tr><th>文件</th><th>说明</th></tr><tr><td><code>rust_ntt/main.rs</code></td><td>1144 行：v1/v2 双路径、19 项自检、phases/split/pair/bench/bigint 五种基准</td></tr><tr><td><code>rust_ntt/v2_bench_data.csv</code></td><td>全部原始数字（core / crt / pair / phases 四组）</td></tr><tr><td><code>rust_ntt/build.sh</code></td><td>一键编译 + 自检 + 指令计数 + 4 类基准 + 逐位校验</td></tr><tr><td><code>rust_ntt/ntt_scalar_cpp.cpp</code> / <code>tri_bench.c</code></td><td>同算法 C++ 对照 / GMP-FLINT 同输入基准</td></tr><tr><td><code>rust_ntt_v2_report.html</code></td><td>本报告</td></tr></table>
+<div class="cmp">rustc 1.100.1 -O -C target-cpu=native -C lto=fat -C codegen-units=1
+./rust_ntt selftest                          # 19 项
+./rust_ntt phases / split / pair / bench     # 四类诊断
+./rust_ntt bigint 20 42 ifma dual v1 && ./tri_bench
+./rust_ntt bigint 20 42 ifma dual v2 && ./tri_bench   # 逐位一致
+objdump -d rust_ntt | grep -c vpmadd52luq   # 167
+
+pai_final (md5 97496405a33c) 未改动，pai 仍为 2.7.3。</div>
+<div class="note"><b>这一轮最值钱的一条</b>：上一轮说「带宽已到顶、无可榨」，
+是因为阶段分解只覆盖了<b>被计时的部分</b>。把 <code>ntt()</code> 内部的 bitrev
+单独拎出来计时，才发现 30% 的开销一直藏在「看起来已经是内核热点」的名义下。
+给未被计时的代码加计时器 —— 这是整个项目里第二次靠这一招拿到最大单项收益。</div></section>
+
+<footer>Rust 1.100.1 · AVX-512 IFMA52 · π 二进制零改动 · 2026-12-04</footer>
+</div></body></html>
