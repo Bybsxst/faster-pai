@@ -1,0 +1,136 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Rust IFMA NTT v3：radix-4 与条件分派</title>
+<style>
+:root{--bg:#0b0f14;--card:#151b23;--line:#262f3d;--txt:#e6edf3;--dim:#8b949e;
+ --acc:#58d1c1;--acc2:#f0b429;--bad:#ff7b72;--ok:#3fb950}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#070a0e,#0b0f14 40%);color:var(--txt);
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ line-height:1.7;padding:18px 12px 60px}
+.wrap{max-width:960px;margin:0 auto}
+header{text-align:center;padding:24px 12px 14px}
+h1{font-size:21px;margin:0 0 6px}.sub{color:var(--dim);font-size:13px}
+.v{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);
+ border-radius:14px;padding:18px 16px;margin:16px 0}
+.v .big{font-size:17px;font-weight:800;color:var(--acc);margin-bottom:6px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:12px;margin:16px 0}
+.m{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center}
+.m .n{font-size:19px;font-weight:800;color:var(--acc)}.m .k{font-size:12px;color:var(--dim);margin-top:4px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 14px;margin:16px 0}
+h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+h2::before{content:"";width:4px;height:16px;background:var(--acc);border-radius:2px}
+.t{width:100%;border-collapse:collapse;font-size:11.5px;font-family:Consolas,monospace}
+.t th,.t td{border:1px solid var(--line);padding:5px 6px;vertical-align:top}
+.t th{background:#1c2430;color:var(--dim)}.t tr:nth-child(even){background:#131922}
+.hi{color:var(--acc);font-weight:700}.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:700}
+code{background:#0b0f14;padding:1px 5px;border-radius:4px;color:var(--acc)}
+.cmp{background:#0b0f14;border:1px solid var(--line);border-radius:12px;padding:14px;
+ font-family:Consolas,monospace;font-size:12px;color:#c9d1d9;white-space:pre;overflow-x:auto}
+.warn{border-left:3px solid var(--bad);background:rgba(255,123,114,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+.note{border-left:3px solid var(--acc2);background:rgba(240,180,41,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+footer{text-align:center;color:#5a6472;font-size:11.5px;margin-top:26px}</style></head><body><div class="wrap">
+<header><h1>Rust IFMA NTT v3：大尺寸再快 1.17x，建表快 2.36x</h1>
+<div class="sub">π 顶层规模上首次快过 GMP，但仍慢 FLINT 3.2 倍 —— pai 二进制依旧零改动</div></header>
+
+<div class="v"><div class="big">结论：radix-4 只在数组明显超出 LLC 时净赢，所以做成条件分派</div>
+<div style="font-size:13.5px;color:#c9d1d9">
+内核级硬测把话说死了：<b>N≤2^20 时 radix-4 是 0.94~0.96x（负收益），N=2^22 才 1.293x</b>。
+据此做 <code>vauto</code>（logN≥22 才启用 radix-4，小尺寸保持已验证的 v2），
+端到端在 <b>N=2^22/23/24 拿到 1.168 / 1.174 / 1.140x，3/3 全胜</b>，逐位一致。
+另把 w 表生成从标量 O(N) 依赖链改成 8 路向量递推，<b>建表 2.36x</b>，
+顶层尺寸摊销占比 13.4% → 6.8%。
+在 π 1 亿位顶层乘法规模（N=2^23，167.8 Mbit 操作数）上，
+Rust 净卷积 1086.92 ms <b>快过 GMP 1509.27 ms（1.39x）</b>，
+但仍慢于 FLINT 342.09 ms（3.2x）—— <b>接入 π 只会更慢，故未接入</b>。
+</div></div>
+
+<div class="metrics">
+<div class="m"><div class="n">1.17x</div><div class="k">大尺寸端到端<br>3/3 全胜</div></div>
+<div class="m"><div class="n">2.36x</div><div class="k">建表速度<br>4 规模几何平均</div></div>
+<div class="m"><div class="n">1.293x</div><div class="k">radix-4 内核<br>N=2^22</div></div>
+<div class="m"><div class="n">1.39x</div><div class="k">Rust 快过 GMP<br>π 顶层规模</div></div>
+<div class="m"><div class="n">36 / 36</div><div class="k">自检全过<br>逐位一致</div></div>
+<div class="m"><div class="n">0</div><div class="k">π 计算代码<br>改动</div></div>
+</div>
+
+<section><h2>一、决定性诊断：radix-4 不是普适优化</h2>
+<p style="font-size:13.5px;color:#c9d1d9">把相邻两级 DIF 蝶形融合成一次循环（4 点读、4 点写完成 2 级），
+全量遍历趟数减半。这与此前被否决的 Bailey 4-step「大矩阵转置」是不同路径，不需要转置。
+加 <code>./rust_ntt bench4</code> 单独测单次前向 NTT（同输入、逐元素一致校验）：</p>
+<table class="t"><tr><th>logN</th><th>radix-2 (ms)</th><th>radix-4 (ms)</th><th>radix-4 加速</th><th>一致性</th></tr><tr><td>14</td><td>0.16</td><td>0.17</td><td>0.941x</td><td>OK ✓</td></tr><tr><td>16</td><td>0.75</td><td>0.78</td><td>0.952x</td><td>OK ✓</td></tr><tr><td>18</td><td>3.08</td><td>3.27</td><td>0.943x</td><td>OK ✓</td></tr><tr><td>20</td><td>12.94</td><td>13.44</td><td>0.963x</td><td>OK ✓</td></tr><tr><td>22</td><td>81.11</td><td><span class="hi">62.71</span></td><td><span class="hi">1.293x</span></td><td>OK ✓</td></tr></table>
+<div class="note">小数组驻留 LLC，radix-4 的寄存器压力（同活 15 个 zmm）与额外 w 读取抵消收益；
+只有数组明显超出缓存、流量成为主瓶颈时，「趟数减半」才兑现。
+<b>所以不能用一套内核打天下，必须按 logN 分派。</b></div>
+<div class="warn"><b>顺带否决 v3（上一轮在途改动）</b>：把 a、b 两个数组的正变换融进同一次遍历
+（<code>ntt_dif2_ifma</code>）实测比两次独立变换 <b>慢约 20%</b>（N=2^20 双模 148.71 vs 124.09 ms）。
+两组数据同时活跃让工作集翻倍，缓存压力盖过共享循环的收益。<code>PAI_PAR=1</code> 双线程同样无收益。</div></section>
+
+<section><h2>二、消融：把三项改动拆开量</h2>
+<p style="font-size:13.5px;color:#c9d1d9">严格 4 轮交替取最小，7 个规模：</p>
+<table class="t"><tr><th>版本</th><th>组成</th><th>相对上一版</th><th>判定</th></tr><tr><td>v2</td><td>基线（DIF/DIT 消 bitrev、收尾向量化）</td><td>—</td><td>已验证 1.687x over v1</td></tr><tr><td>v4n</td><td>A（标量填充即 to_mont）+ B（inv_n 合成）</td><td>0.9885x</td><td><span class="bad">否决</span>：标量 REDC 比向量遍历更贵</td></tr><tr><td>v5</td><td>A′（<b>向量化半长</b>填充）+ B</td><td>1.0186x</td><td>噪声边缘，大尺寸 1.109x</td></tr><tr><td>v5r</td><td>A′ + B + C（radix-4）</td><td>1.0223x</td><td>仅 N=2^22 有 1.178~1.181x</td></tr><tr><td>vauto</td><td>logN≥22 → v5r；否则 v2</td><td>大尺寸 <span class="hi">1.14~1.17x</span></td><td><span class="hi">采用</span></td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9">A′ 是关键修正：v4 用 <code>fp.to_mont()</code> 标量逐元素填充，
+看着省了一次遍历，实际 n/2 次标量 REDC 比 <code>vec_mul_const(&amp;mut a[..n/2], r2)</code>
+的半长向量遍历更慢。改成半长向量后，A′+B 在 N=2^22 双模拿到 1.109x。</p></section>
+
+<section><h2>三、vauto 严格 A/B（大尺寸，3 轮交替取最小）</h2>
+<table class="t"><tr><th>logN</th><th>base</th><th>v2 (ms)</th><th>vauto (ms)</th><th>加速</th><th>胜率</th></tr><tr><td>22</td><td>2^41</td><td>632.08</td><td>541.02</td><td>1.168x</td><td>3/3</td></tr><tr><td>23</td><td>2^40</td><td>1284.81</td><td>1094.69</td><td><span class="hi">1.174x</span></td><td>3/3</td></tr><tr><td>24</td><td>2^39</td><td>2552.95</td><td>2239.95</td><td>1.140x</td><td>3/3</td></tr></table>
+<p style="font-size:13px;color:var(--dim)">N=2^23 是奇数 logN，radix-4 的 DIF/DIT 各有 radix-2 兜底分支，
+逐位校验通过 ✓。三个规模与 GMP / FLINT 全部逐位一致 ✓。</p>
+<div class="warn"><b>诚实标注</b>：小尺寸（logN&lt;22）vauto 与 v2 走<b>完全相同</b>的代码路径，
+A/B 里出现的 1.02~1.14x「收益」<b>全是环境噪声，不是加速</b>。
+同理向量 w 表开启后净卷积比值 0.977x 也是噪声（w 表内容逐元素相同）。
+只有「不同代码路径 + 同窗口交替 + 逐轮全胜」的数字才采信。</div></section>
+
+<section><h2>四、向量化 w 表：建表 2.36x</h2>
+<div class="cmp">原 wtabs：t[j] = mul_scalar(t[j-1], wlen)   → O(N) 标量依赖链 + 8B/store
+新 wtabs_fast：标量算 t[0..8]，再 t[j..j+8] = t[j-8..j] · wlen^8
+             → 依赖链长度降为 1/8 + 64B 向量 store
+
+w 表逐元素一致 ✓（selftest ⑩，含正/逆、logN=8/12/16）
+端到端逐位一致 ✓（N=2^22 / 2^23 / 2^24）</div>
+<table class="t"><tr><th>logN</th><th>标量建表</th><th>向量建表</th><th>加速</th><th>净卷积比（应≈1）</th></tr><tr><td>20</td><td>42.54 ms</td><td>16.43 ms</td><td>2.589x</td><td>0.932x</td></tr><tr><td>22</td><td>178.04</td><td>79.38</td><td>2.243x</td><td>1.004x</td></tr><tr><td>23</td><td>358.69</td><td>153.43</td><td>2.338x</td><td>1.004x</td></tr><tr><td>24</td><td>709.80</td><td>311.23</td><td>2.281x</td><td>0.969x</td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9">几何平均 <b class="hi">2.3589x</b>。
+顶层尺寸（调用次数少）建表摊销占比：reps=2 时 <b>13.4% → 6.8%</b>，
+reps=4 时 7.4% → 3.3%，reps=8 时 3.9% → 1.8%。
+这缓解了此前 HEXL「一次性建表摊不平」的同一类障碍，但没有消除它。</p></section>
+
+<section><h2>五、π 顶层规模的真实位置</h2>
+<div class="cmp">N=2^23 双模 base=2^40 → 操作数 167.77 Mbit（≈ π 1 亿位顶层乘法）
+  GMP   mpn_mul        :  1509.27 ms
+  FLINT mpn_ctx_mpn_mul:   342.09 ms   (GMP/FLINT = 4.41x)
+  Rust  vauto 净卷积   :  1086.92 ms
+
+  Rust / GMP   = 1.39x   ← 首次反超 GMP
+  Rust / FLINT = 0.315x  ← 仍慢 3.2 倍</div>
+<p style="font-size:13.5px;color:#c9d1d9">按此前 π 1 亿位 bs 逐乘法计时（FLINT 大乘法占约 75%）外推，
+把 FLINT 换成 Rust 内核会让总时间从约 19 s 退化到 40 s 以上。
+<b>所以本轮没有接入 π，pai_final（md5 97496405a33c）与 pai 2.7.3 完全未动。</b></p>
+<div class="note">本轮价值在于把「自研内核相对通用库」的差距从 v1 的 4.4~10.9x
+压缩到约 3.2x，并第一次在大尺寸上越过 GMP。但 FLINT 的融合驱动 +
+negacyclic 少一半变换 + 尺寸自适应，仍是数量级的工程差距。</div></section>
+
+<section><h2>六、本轮否决清单</h2>
+<table class="t"><tr><th>路径</th><th>结果</th><th>原因</th></tr><tr><td>双数组正变换融合（v3）</td><td>0.80x</td><td>工作集翻倍，缓存压力盖过共享循环</td></tr><tr><td>v3 + PAI_PAR 双线程</td><td>无收益</td><td>2 核共享带宽，净卷积已占单核带宽约 90%</td></tr><tr><td>标量填充即 to_mont（v4 A）</td><td>0.99x</td><td>n/2 次标量 REDC 比半长向量遍历贵</td></tr><tr><td>radix-4 用于 N≤2^20</td><td>0.94~0.96x</td><td>数组驻留 LLC，寄存器压力抵消趟数收益</td></tr><tr><td>全尺寸统一启用 radix-4</td><td>1.0015x</td><td>小尺寸负收益吃掉大尺寸收益 → 必须条件分派</td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9">另有两个此前已量化但未接入的路径：
+CRT 向量化 1.038x（噪声边缘）、成对卷积共享前向变换 1.11~1.20x（仅「同尺寸成对乘法」成立）。</p></section>
+
+<section><h2>七、交付与复现</h2>
+<table class="t"><tr><th>文件</th><th>说明</th></tr><tr><td><code>rust_ntt/main.rs</code></td><td>1735 行：v1/v2/v3/v4/v4n/v5/v5r/vauto 全部实现、36 项自检、6 类基准、奇数 logN 兜底</td></tr><tr><td><code>rust_ntt/v3_bench_data.csv</code></td><td>本轮全部原始数字（bench4 / ablation / vauto / wtfast / amort / pitop / memory）</td></tr><tr><td><code>rust_ntt/build.sh</code></td><td>一键编译 + 自检 + bench4 + 逐位校验 + 摊销</td></tr><tr><td><code>rust_ntt/tri_bench.c</code> / <code>ntt_scalar_cpp.cpp</code></td><td>GMP/FLINT 同输入基准 / 同算法 C++ 对照</td></tr><tr><td><code>rust_ntt_v3_report.html</code></td><td>本报告</td></tr><tr><td><code>rust_ntt_v3_sources.zip</code></td><td>完整源码包（含 v1 / v2 两份历史报告）</td></tr></table>
+<div class="cmp">rustc 1.100.1 -O -C target-cpu=native -C lto=fat -C codegen-units=1
+./rust_ntt selftest                       # 36 项
+./rust_ntt bench4                         # radix-4 阈值证据
+./rust_ntt bigint 23 40 ifma dual vauto && ./tri_bench
+PAI_WT_FAST=1 PAI_AMORT_REPS=8 ./rust_ntt bigint 23 40 ifma dual vauto
+objdump -d rust_ntt | grep -c vpmadd52luq
+
+峰值内存：N=2^23 双模 665 MB | N=2^24 双模 1259 MB（4 GB 上限内）</div>
+<div class="note"><b>这一轮最值钱的一条</b>：「趟数减半」不是无条件的好事。
+先加一个只测内核、同输入逐元素对照的 <code>bench4</code>，
+才发现 radix-4 在中规模是负收益；若直接全局替换，端到端会退化到 0.99x。
+<b>先画出优化生效的边界，再决定要不要默认开启</b> —— 比无脑调参省下三轮返工。</div></section>
+
+<footer>Rust 1.100.1 · AVX-512 IFMA52 · π 二进制零改动 · 2026-12-04</footer>
+</div></body></html>
