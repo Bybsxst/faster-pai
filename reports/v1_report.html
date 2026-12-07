@@ -1,0 +1,158 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Rust + AVX-512/IFMA NTT 内核实测</title>
+<style>
+:root{--bg:#0b0f14;--card:#151b23;--line:#262f3d;--txt:#e6edf3;--dim:#8b949e;
+ --acc:#58d1c1;--acc2:#f0b429;--bad:#ff7b72;--ok:#3fb950;}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#070a0e,#0b0f14 40%);color:var(--txt);
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ line-height:1.7;padding:18px 12px 60px}
+.wrap{max-width:960px;margin:0 auto}
+header{text-align:center;padding:24px 12px 14px}
+h1{font-size:21px;margin:0 0 6px}.sub{color:var(--dim);font-size:13px}
+.v{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);
+ border-radius:14px;padding:18px 16px;margin:16px 0}
+.v .big{font-size:17px;font-weight:800;color:var(--acc);margin-bottom:6px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:12px;margin:16px 0}
+.m{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center}
+.m .n{font-size:19px;font-weight:800;color:var(--acc)}.m .k{font-size:12px;color:var(--dim);margin-top:4px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 14px;margin:16px 0}
+h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+h2::before{content:"";width:4px;height:16px;background:var(--acc);border-radius:2px}
+.t{width:100%;border-collapse:collapse;font-size:11.5px;font-family:Consolas,monospace}
+.t th,.t td{border:1px solid var(--line);padding:5px 6px;vertical-align:top}
+.t th{background:#1c2430;color:var(--dim)}.t tr:nth-child(even){background:#131922}
+.rng{color:var(--acc2);white-space:nowrap}.hi{color:var(--acc);font-weight:700}
+.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:700}
+code{background:#0b0f14;padding:1px 5px;border-radius:4px;color:var(--acc)}
+.cmp{background:#0b0f14;border:1px solid var(--line);border-radius:12px;padding:14px;
+ font-family:Consolas,monospace;font-size:12px;color:#c9d1d9;white-space:pre;overflow-x:auto}
+.warn{border-left:3px solid var(--bad);background:rgba(255,123,114,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+.note{border-left:3px solid var(--acc2);background:rgba(240,180,41,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+footer{text-align:center;color:#5a6472;font-size:11.5px;margin-top:26px}</style></head><body><div class="wrap">
+<header><h1>Rust 自写 AVX-512 / IFMA52 NTT 内核</h1>
+<div class="sub">做出来了，指令真的发射了，结果逐位正确 —— 但不会让 π 更快</div></header>
+
+<div class="v"><div class="big">结论：Rust 不是瓶颈，信息密度与变换趟数才是</div>
+<div style="font-size:13.5px;color:#c9d1d9">
+stable Rust 1.100.1 上写了一套完整内核：两个 52 位 NTT 友好素数 +
+Montgomery(R=2^52) + <code>vpmadd52luq/huq</code> 全向量化 REDC + 双模 CRT。
+反汇编确认指令真实存在，11 项自检全过，端到端大整数乘法与 GMP / FLINT
+<b>逐位一致</b>。IFMA 相对 Rust 标量拿 <b>1.9~3.0x</b>。
+但端到端仍只有 GMP 的 <b>0.47~0.69x</b>、FLINT 的 <b>0.10~0.23x</b>。
+带宽账显示已贴单核 19.6 GB/s 上限 —— 换语言救不了 O(log n) 趟全量扫描。
+</div></div>
+
+<div class="metrics">
+<div class="m"><div class="n">14</div><div class="k">vpmadd52 指令<br>反汇编确认</div></div>
+<div class="m"><div class="n">11 / 11</div><div class="k">自检通过<br>逐位一致</div></div>
+<div class="m"><div class="n">1.9~3.0x</div><div class="k">IFMA 向量化<br>vs Rust 标量</div></div>
+<div class="m"><div class="n">0.47~0.69x</div><div class="k">端到端<br>vs GMP</div></div>
+<div class="m"><div class="n">0.10~0.23x</div><div class="k">端到端<br>vs FLINT</div></div>
+<div class="m"><div class="n">0</div><div class="k">π 计算代码<br>改动</div></div>
+</div>
+
+<section><h2>一、先把工具链装上（第一个障碍）</h2>
+<div class="cmp">rustc 未安装；rustup-init 从清华镜像装时报 "no release found for stable"
+→ 改为手动从 channel-rust-stable.toml 取 rustc / rust-std / cargo 三个 tar.xz
+→ 解压 install.sh --prefix=/data/workspace/rust → Rust 1.100.1 (2026-11-25)
+
+CPU flags: avx512f / avx512ifma / avx512dq / avx512bw / avx512vl 全部 YES
+stable Rust 的 _mm512_madd52lo_epu64 / _mm512_madd52hi_epu64 可直接用，无需 nightly</div>
+<div class="warn"><b>坑 1（常量折叠）</b>：第一版 probe 用编译期常量做 a·b，
+编译器把整个乘积算成常量，反汇编里<b>一条 vpmadd52 都没有</b>，差点得出"intrinsic 没生效"。
+改成从 argv 读运行时值后，objdump 立刻出现 <code>vpmadd52luq/huq</code>。
+最终内核反汇编计数：<b>10× vpmadd52luq + 4× vpmadd52huq</b>。</div>
+<div class="warn"><b>坑 2（第 16 次同族）</b>：加摊销实验时 Rust 报 E0382 partial move，
+编译失败，但 shell 里 <code>./rust_ntt</code> 仍是<b>上一个成功的旧二进制</b>，
+照常输出结果、只是没有 AMORT 行。修法是主路径也改成 <code>match &amp;prepared</code>，
+并在编译失败时 <code>rm -f</code> 旧二进制。和此前「改了 __thread 却测到旧目标」「构建失败旧二进制还在」完全同族。</div></section>
+
+<section><h2>二、内核设计：为什么是 52 位素数 + 双模 CRT</h2>
+<p style="font-size:13.5px;color:#c9d1d9">此前手写 31 位模数双模版只有 GMP 的
+<b>0.18x</b>，根因是信息密度：31 位模数迫使 limb 只有 16 位，NTT 长度是
+GMP 的 4 倍，双模再 ×2 ≈ 8 倍工作量。这次直接把宽度拉满：</p>
+<table class="t"><tr><th>项</th><th>取值</th><th>理由</th></tr><tr><td class="rng">模数</td><td>p1=4503597144342529<br>p2=4503592312504321</td><td>均为 52 位素数，p−1=odd·2^26 → 变换长度上限 2^26；正好是 IFMA52 原生宽度</td></tr><tr><td class="rng">模乘</td><td>Montgomery R=2^52</td><td>madd52lo/hi 直接给出 52×52 积的低/高 52 位，REDC 全程在 zmm 完成，<b>无标量除法、无 u128 % u64</b></td></tr><tr><td class="rng">单模容量</td><td>52 bit → base 2^15~2^18</td><td>系数上界 ≈ N/2·2^(2b) &lt; 2^52</td></tr><tr><td class="rng">双模 CRT</td><td>104 bit → base 2^41~2^44</td><td>每点有效位从 ~16 提到 ~42，这是本轮唯一真正的结构改进</td></tr><tr><td class="rng">w 表</td><td>每级预计算</td><td>此前教训：w 递推的标量乘法是强依赖链，会把向量化收益从 1.9x 压到 1.02x</td></tr></table>
+<div class="note"><b>三模会更差（推算，未实测）</b>：容量 156 bit 可把 base 提到 ~2^50
+（再高不行，limb 必须 &lt; p ≈ 2^52），有效位仅再 +16%；变换却从 6 次涨到 9 次
+（+50%）→ 净亏约 1.3x。<b>双模是这套结构的最优点</b>，实测也印证：双模相对 GMP
+的差距从单模的 2.1~3.5x 缩到 1.45~2.13x。</div></section>
+
+<section><h2>三、正确性：不是"能跑"，是逐位一致</h2>
+<div class="cmp">① Montgomery REDC：IFMA 8 lane vs 标量逐 lane → OK
+② NTT 往返 N=2^8/2^12/2^16：标量 OK、IFMA OK、两版互等 OK
+③ 循环卷积 vs 朴素 O(n²)：N=2^8/2^10，标量与 IFMA 均 OK
+④ 双模 CRT (base 2^38) 恢复 limbs：OK
+
+端到端：Rust NTT 结果 hex 与 GMP mpn_mul、FLINT mpn_ctx_mpn_mul
+        <b>16 组全部逐位一致 ✓</b>（同一份输入文件）</div></section>
+
+<section><h2>四、性能：IFMA 有效，端到端仍输</h2>
+<p style="font-size:13.5px;color:#c9d1d9"><b>NTT 吞吐</b>（单次前向变换，3 次取最小，ms）：</p>
+<table class="t"><tr><th>logN</th><th>Rust 标量</th><th>Rust IFMA</th><th>加速</th><th>GCC C++ 标量</th><th>C++/Rust</th></tr><tr><td class="rng">14</td><td>0.42</td><td>0.14</td><td>2.97x</td><td>1.00</td><td>2.38x</td></tr><tr><td class="rng">16</td><td>2.13</td><td>0.73</td><td>2.95x</td><td>4.82</td><td>2.26x</td></tr><tr><td class="rng">18</td><td>10.00</td><td>3.79</td><td>2.64x</td><td>21.96</td><td>2.05x</td></tr><tr><td class="rng">20</td><td>45.67</td><td>17.97</td><td>2.54x</td><td>101.78</td><td>1.91x</td></tr><tr><td class="rng">22</td><td>215.44</td><td>112.76</td><td>1.91x</td><td>467.23</td><td>1.86x</td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9;margin-top:14px"><b>端到端大整数乘法</b>（净卷积，
+建表已剥离；GMP/FLINT 用同一份输入）：</p>
+<table class="t"><tr><th>规模</th><th>模式</th><th>Rust IFMA</th><th>GMP</th><th>FLINT</th><th>vs GMP</th><th>vs FLINT</th></tr><tr><td class="rng">2^16</td><td>单模 b=18</td><td>3.80 ms</td><td>1.76</td><td>0.53</td><td>2.16x 慢</td><td>7.18x 慢</td></tr><tr><td class="rng">2^20</td><td>单模 b=16</td><td>70.78 ms</td><td>33.28</td><td>9.19</td><td>2.13x 慢</td><td>7.70x 慢</td></tr><tr><td class="rng">2^22</td><td>单模 b=15</td><td>424.14 ms</td><td>120.02</td><td>39.00</td><td>3.53x 慢</td><td>10.88x 慢</td></tr><tr><td class="rng">2^16</td><td>双模 b=44</td><td>7.20 ms</td><td>3.87</td><td>1.46</td><td>1.86x 慢</td><td>4.93x 慢</td></tr><tr><td class="rng">2^20</td><td>双模 b=42</td><td>133.62 ms</td><td>92.08</td><td>29.07</td><td>1.45x 慢</td><td>4.60x 慢</td></tr><tr><td class="rng">2^22</td><td>双模 b=41</td><td>965.29 ms</td><td>453.45</td><td>121.75</td><td>2.13x 慢</td><td>7.93x 慢</td></tr></table>
+<div class="note">双模把信息密度提高约 2.6x，端到端差距从 2.1~3.5x 缩到 1.45~2.13x
+—— <b>直接验证了「信息密度决定成败」</b>。但相对 FLINT 仍差 4.4~10.9x，
+且规模越大越吃亏（内存带宽受限）。</div></section>
+
+<section><h2>五、带宽账：为什么已到地板</h2>
+<div class="cmp">N=2^22 → 单数组 4M × 8 B = 33.6 MB
+单模 3 变换 × 22 级 =  66 趟全量读写 → 4.4 GB → 19.6 GB/s 下限 226 ms（实测 424 ms）
+双模 6 变换 × 22 级 = 132 趟全量读写 → 8.9 GB → 下限 452 ms（实测 748~965 ms）
+
+峰值内存：双模 334 MB / 单模 223 MB / N=2^20 双模 88 MB</div>
+<p style="font-size:13.5px;color:#c9d1d9">实测/下限约 1.7~2.1x，差额来自 CRT、进位传播、
+缓存未命中与非连续 w 表访问。<b>这与此前 4-step 分块实测被否决的结论一致</b>：
+未分块的 NTT 每级都全量流式扫描，加宽向量（IFMA 已经做了）只能压算术，压不动流量。</p>
+<div class="warn"><b>与 Intel HEXL 的对照最说明问题</b>：同样用 AVX512-IFMA52，
+此前实测 HEXL 端到端大整数乘法是 GMP 的 <b>1.86~2.53x</b>（建表挪出计时循环后），
+而本 Rust 内核是 <b>0.47~0.69x</b> —— 差 4~5x。差距不在语言、不在指令集，
+在 <b>融合驱动、negacyclic NTT 少一半变换、尺寸自适应、缓存分块</b>。
+而 HEXL 接进 π 最终也只有 0.99x（建表摊不平 + 内存膨胀 12 倍）。</div></section>
+
+<section><h2>六、建表能不能摊平？（比 HEXL 好的那一点）</h2>
+<div class="cmp">HEXL：每个尺寸独立 plan，300~600 ms；π 的二进制分裂每尺寸只有几十次调用 → 摊不平
+本内核：w 表按 logN 生成，同尺寸可复用；N=2^20 双模建表 26 ms
+
+PAI_AMORT_REPS=8  → 单次净卷积 130.2 ms，建表占比 2.5%
+PAI_AMORT_REPS=32 → 单次净卷积 137.7 ms，建表占比 0.6%
+N=2^22 双模 reps=16 → 建表占比 0.7%</div>
+<p style="font-size:13.5px;color:#c9d1d9">所以<b>表不是障碍</b>，障碍是净卷积本身就慢
+FLINT 4~8x。按此前 π 1 亿位 bs 的逐乘法计时（FLINT 大乘法约 19 s）外推，
+全部换成 Rust 内核后 bs 约 90~150 s，总时间从约 19 s 退化到 90 s 以上。
+<b>未真正接入 π</b> —— 净卷积已定性更慢，接入只会更慢，没必要做无谓工程。</p></section>
+
+<section><h2>七、Rust 语言层到底有没有损失</h2>
+<p style="font-size:13.5px;color:#c9d1d9">写了同模数、同 REDC、同 w 表、同 DIT 结构的
+GCC C++ 标量版做对照，结果 <b>Rust 标量反而快 1.5~2.1x</b>，且：
+关掉 Rust 的 LTO（默认 codegen-units）后仍快 1.5~2.1x；给 C++ 加
+<code>-flto -funroll-loops</code> 与 always_inline 反而更慢。</p>
+<div class="cmp">汇编归因：LLVM 主要发 BMI2 <code>mulx</code>（三操作数、不破坏 FLAGS），
+GCC 混用单操作数 <code>mul</code>（强依赖 RAX/RDX）→ 指令级并行差异。
+这是<b>编译器后端差异，不是"Rust 天生比 C++ 快"</b>。</div>
+<div class="note"><b>能下的结论只有一条</b>：Rust 语言层<b>没有性能损失</b>。
+把 π 变慢的责任推给"换语言"是错的；变慢的是内核结构与信息密度。</div></section>
+
+<section><h2>八、交付与复现</h2>
+<table class="t"><tr><th>文件</th><th>说明</th></tr><tr><td class="rng"><code>rust_ntt/main.rs</code></td><td>571 行完整内核：标量 / IFMA、单模 / 双模 CRT、自检、基准、摊销实验</td></tr><tr><td class="rng"><code>rust_ntt/ntt_scalar_cpp.cpp</code></td><td>同算法 C++ 标量对照</td></tr><tr><td class="rng"><code>rust_ntt/tri_bench.c</code></td><td>GMP mpn_mul / FLINT mpn_ctx_mpn_mul 同输入基准</td></tr><tr><td class="rng"><code>rust_ntt/bench_data.csv</code> / <code>ntt_scalar_bench.csv</code></td><td>全部原始数字</td></tr><tr><td class="rng"><code>rust_ntt/build.sh</code></td><td>一键编译 + 自检 + 基准 + 反汇编指令计数校验</td></tr><tr><td class="rng"><code>rust_ifma_ntt_report.html</code></td><td>本报告</td></tr></table>
+<div class="cmp">rustc 1.100.1 -O -C target-cpu=native -C lto=fat -C codegen-units=1
+./rust_ntt selftest          # 11 项正确性
+./rust_ntt bench             # NTT 吞吐
+./rust_ntt bigint 20 42 ifma dual && ./tri_bench
+PAI_AMORT_REPS=32 ./rust_ntt bigint 20 42 ifma dual
+objdump -d rust_ntt | grep -c vpmadd52luq   # 必须 >= 1
+
+π 计算二进制 pai_final (md5 97496405a33c) 未改动，pai 仍为 2.7.3。</div>
+<div class="note"><b>这一轮最值钱的一条</b>：用户问"Rust 重构能不能更快"，
+真动手做出来才知道 —— 语言层毫无损失，IFMA 也确实拿到 1.9~3.0x，
+但<b>内核快 N 倍 ≠ 程序快 N 倍</b>这条规律第 N 次生效。
+真正卡住的是 132 趟全量扫描、每点 41 bit 的信息密度，
+以及 FLINT 用十年把 pack/fft/pointwise/ifft/CRT 融成一条流水线的工程。</div></section>
+
+<footer>Rust 1.100.1 · AVX-512 IFMA52 · 核心 π 二进制零改动 · 2026-12-04</footer>
+</div></body></html>
