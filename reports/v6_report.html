@@ -1,0 +1,144 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>绑单核证明：1.43x 是真核数收益</title>
+<style>
+:root{--bg:#0b0f14;--card:#151b23;--line:#262f3d;--txt:#e6edf3;--dim:#8b949e;
+ --acc:#58d1c1;--acc2:#f0b429;--bad:#ff7b72;--ok:#3fb950}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#070a0e,#0b0f14 40%);color:var(--txt);
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+ line-height:1.7;padding:18px 12px 60px}
+.wrap{max-width:960px;margin:0 auto}
+header{text-align:center;padding:24px 12px 14px}
+h1{font-size:21px;margin:0 0 6px}.sub{color:var(--dim);font-size:13px}
+.v{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);
+ border-radius:14px;padding:18px 16px;margin:16px 0}
+.v .big{font-size:17px;font-weight:800;color:var(--acc);margin-bottom:6px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:12px;margin:16px 0}
+.m{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center}
+.m .n{font-size:19px;font-weight:800;color:var(--acc)}.m .k{font-size:12px;color:var(--dim);margin-top:4px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 14px;margin:16px 0}
+h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+h2::before{content:"";width:4px;height:16px;background:var(--acc);border-radius:2px}
+.t{width:100%;border-collapse:collapse;font-size:11.5px;font-family:Consolas,monospace}
+.t th,.t td{border:1px solid var(--line);padding:5px 6px;vertical-align:top}
+.t th{background:#1c2430;color:var(--dim)}.t tr:nth-child(even){background:#131922}
+.hi{color:var(--acc);font-weight:700}.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:700}
+code{background:#0b0f14;padding:1px 5px;border-radius:4px;color:var(--acc)}
+.cmp{background:#0b0f14;border:1px solid var(--line);border-radius:12px;padding:14px;
+ font-family:Consolas,monospace;font-size:12px;color:#c9d1d9;white-space:pre;overflow-x:auto}
+.warn{border-left:3px solid var(--bad);background:rgba(255,123,114,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+.note{border-left:3px solid var(--acc2);background:rgba(240,180,41,.07);padding:10px 12px;
+ border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+footer{text-align:center;color:#5a6472;font-size:11.5px;margin-top:26px}</style></head><body><div class="wrap">
+<header><h1>把 1.43x 的收益拆到了骨头里</h1>
+<div class="sub">双模 ILP 交错否决 · taskset 绑单核因果验证 · 瓶颈模型第三次精化 · w 表摊销量化</div></header>
+
+<div class="v"><div class="big">绑到单核，收益从 1.556x 变成 0.955x —— 决定性证据</div>
+<div style="font-size:13.5px;color:#c9d1d9">
+上一轮发现 <code>PAI_PAR</code> 双模并行有 1.217x，并推断 radix-4 之后「瓶颈从带宽转移到算术/寄存器」。
+但「算术受限」有两种可能：<b>OoO 执行气泡</b>（单核交错 ILP 就能填）或<b>物理核算术单元饱和</b>（必须第二个核）。
+<br><br>本轮把 p1/p2 两个模数的蝶形<b>交错进同一个循环</b>（单核 ILP）：<b>0.8556x，6 个规模全败</b>。
+再用 <code>taskset -c 0</code> 把并行版绑到单核：<b>1.556x → 0.955x，收益完全消失</b>。
+<br><br>结论锁死：<b>瓶颈不是气泡，是核数。</b> 交错反而因寄存器压力变慢；只有第二个物理核能提供新的算术单元。
+<br><br><code>pai_final</code> md5 <code>97496405a33c</code> 未变，π 1 亿位仍是 <b>18.9 秒</b>。</div></div>
+
+<div class="metrics">
+<div class="m"><div class="n">0.856x</div><div class="k">单核 ILP 交错<br>几何平均·否决</div></div>
+<div class="m"><div class="n">1.428x</div><div class="k">双线程<br>几何平均</div></div>
+<div class="m"><div class="n">0.955x</div><div class="k">绑单核后<br>收益消失</div></div>
+<div class="m"><div class="n">23 / 24</div><div class="k">双线程逐轮<br>全胜轮数</div></div>
+<div class="m"><div class="n">2.59%</div><div class="k">w 表总支出<br>占 bs 卷积</div></div>
+<div class="m"><div class="n">43 / 43</div><div class="k">自检全过<br>逐位一致</div></div>
+</div>
+
+<section><h2>一、双模 ILP 交错：实现、正确性、否决</h2>
+<p style="font-size:13.5px;color:#c9d1d9">把 <code>ntt_dif4_pair</code> / <code>ntt_dit4_pair</code> 写成
+在同一 <code>st/j</code> 循环里对 p1/p2 各做一次完整 radix-4 蝶形，两条指令链完全独立、无级间依赖。
+4 个数组同时驻留。N=2^8/10/12/14 与 <code>conv_dual_sel</code> <b>逐元素一致 ✓</b>。</p>
+<div class="cmp">四路严格交替 4 轮，取最小（ms）：S=串行 v5r / F=单核交错 / P=双线程 / A=默认 vauto
+logN       S        F        P        A      S/F     S/P     F/P
+16       6.16     7.24     4.58     5.94   0.851x  1.343x  1.579x
+18      26.19    28.97    18.61    25.05   0.904x  1.407x  1.556x
+20     112.36   132.38    81.59   106.82   0.849x  1.377x  1.622x
+22     508.73   527.67   354.49   536.32   0.964x  1.435x  1.489x
+23     954.62  1119.76   650.32  1008.35   0.853x  1.468x  1.722x
+24    2064.59  2823.70  1336.41  2233.16   0.731x  1.545x  2.113x
+
+几何平均  S/F = 0.8556x   S/P = 1.4277x   F/P = 1.6687x
+逐轮胜率：F 在 18~24 六个规模 0/4 全败，仅 16 赢 1 轮（23/24 轮 P 胜）</div>
+<div class="warn"><b>诚实口径</b>：这里 S/P=1.4277x 与上轮 1.2171x 不同 —— 本轮 S 是
+<b>强制 radix-4 的 v5r</b>（为与 fused 对齐），上轮 S 是 vauto（小尺寸走 radix-2），窗口也不同。
+跨轮绝对比值不可直接比较，只采信同窗口交替结果。</div></section>
+
+<section><h2>二、taskset 绑单核：把「气泡」与「核数」分开</h2>
+<div class="cmp">N=2^22 双模，同窗口交替 3 轮：
+  不绑核（Cpus_allowed_list 0-2）  串行 543.16 → 并行 349.18   = 1.556x
+  taskset -c 0 绑单核              串行 509.42 → 并行 533.57   = 0.955x
+
+绑单核后两线程抢同一个核，收益不但消失还倒亏 4.5%（线程切换 + 缓存争抢）。</div>
+<div class="note"><b>这是本轮最值钱的一行。</b> 若收益来自 ILP / OoO 气泡，绑单核不该消失；
+若来自第二物理核，必然消失。结果明确指向后者。
+至此瓶颈模型三次精化：<br>
+&nbsp;&nbsp;v2 之前「带宽 98.7% 是地板」→ 只对 radix-2 成立；<br>
+&nbsp;&nbsp;v5「radix-4 后瓶颈转移到算术/寄存器」→ 正确但太粗；<br>
+&nbsp;&nbsp;v6「算术资源具体是物理核的执行单元，单核已饱和」→ 只有加核有效。</div></section>
+
+<section><h2>三、交错为什么慢：反汇编与内存双重证据</h2>
+<table class="t"><tr><th>函数</th><th>字节</th><th>指令</th><th>vpmadd52</th><th>栈引用</th></tr><tr><td>ntt_dif4_ifma</td><td>2752</td><td>613</td><td>20</td><td>90</td></tr><tr><td>ntt_dif4_pair（交错）</td><td>4128</td><td>913</td><td>40</td><td>143</td></tr><tr><td>变化</td><td>+50%</td><td>+49%</td><td>×2</td><td><span class="bad">+59%</span></td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9">交错省了循环控制（指令数不是 2 倍），但
+<b>栈引用多 59%</b> —— 两条独立链同时活跃，编译器把更多中间值 spill 到栈。
+这与 radix-8 因 15 个 zmm 同时活跃而失败是同一个机制。</p>
+<div class="cmp">轮询 /proc/&lt;pid&gt;/status VmHWM（N=2^23）：
+  串行 v5r    664.6 MB
+  单核 fused  704.5 MB   ← 只多 40 MB
+  双线程 v5r  664.6 MB</div>
+<div class="warn"><b>修正自己的理论推断</b>：我原以为「4n 常驻 vs 2n」会让内存翻倍。实测只多 40MB ——
+因为 w 表（4 张、约 268MB）本来就占大头，多出的两份数组相对有限。
+<b>所以交错变慢的主因不是内存，是寄存器压力与指令 cache</b>，上表反汇编给出直接证据。</div></section>
+
+<section><h2>四、w 表摊销：老问题量化，并抓到一个自相矛盾</h2>
+<p style="font-size:13.5px;color:#c9d1d9">HEXL 当年接 π 失败的根因是「每尺寸建表 300~600ms 摊不平」。
+Rust 内核建表 N=2^23 约 350ms（双模 4 张表）。<code>PAI_AMORT_REPS</code> 实测：</p>
+<div class="cmp">reps=1  建表 349.87 ms / 净卷积 708.36 ms  → 单次占比 49%
+reps=2  单次摊 174.6 ms，占比 19.3%
+reps=8  单次摊  43.4 ms，占比  5.7%
+reps=32 单次摊  11.0 ms，占比  1.4%</div>
+<p style="font-size:13.5px;color:#c9d1d9">按 bs 尺寸递推把 16,380 次 FLINT 段乘法按 2 幂 N 分桶：</p>
+<table class="t"><tr><th>N</th><th>调用次数</th><th>建表 ms</th><th>单次摊销</th><th>占卷积</th></tr><tr><td>2^13</td><td>8192</td><td>0.3</td><td>0.00 ms</td><td>0.0%</td></tr><tr><td>2^20</td><td>64</td><td>43.8</td><td>0.68 ms</td><td>0.9%</td></tr><tr><td>2^22</td><td>16</td><td>175.0</td><td>10.94 ms</td><td>3.3%</td></tr><tr><td>2^23</td><td>8</td><td>350.0</td><td>43.75 ms</td><td>6.2%</td></tr><tr><td>2^24</td><td>4</td><td>700.0</td><td>175.00 ms</td><td>12.0%</td></tr></table>
+<div class="cmp">全 FLINT 段：建表总支出 1400 ms / 卷积总支出 54052 ms = 2.59%
+→ 小桶（2^13~2^20）调用 64~8192 次，完全摊平；
+  顶层 2^23/24 仅 8/4 次，单次多摊 6~12%，但只占极少数节点。
+→ 表成本不是主要障碍；主障碍仍是内核慢 FLINT 2.7x + 固定 1.371x 的 2 幂补齐。</div>
+<div class="warn"><b>第 N 次「看似合理的结果」</b>：分桶脚本第一次打印
+「最小桶也有 <b>4 次</b>调用，<b>远超</b>摊销所需 reps≈32」—— 4 &lt; 32，句子自相矛盾。
+它是把「桶数 12」和「最小桶调用次数」混了。已修正为按桶逐一计算占比。
+这类错误不报错、不崩溃，只在结论里悄悄反了方向，只能靠把数字代回去读一遍抓到。</div></section>
+
+<section><h2>五、π 与最终状态</h2>
+<div class="cmp">并行后 Rust N=2^23 约 644~703 ms，快过 GMP 1.48~1.65x，
+但仍慢 FLINT 2.68~2.87x；bs 里上千次乘法都要走 FLINT，接入只会退化。
+
+pai 2.7.3 / pai_final  md5 97496405a33c81df8725930ece804cfa  —— 零改动
+π 1 亿位：干净窗口 18.87 / 19.22 / 18.96 s（≈4.95x），峰值约 2.38 GB / 4 GB
+推荐 Rust 实验配置：PAI_PAR=1 ./rust_ntt bigint 23 40 ifma dual vauto
+请勿叠加 PAI_PAR_INNER（超订）；fused / NT / radix-8 / vbest 均已否决</div>
+<div class="note"><b>本轮两条可复用的方法</b>：<br>
+1. <b>用资源剥夺做因果验证</b> —— 与其争论「收益是不是来自某资源」，直接把那个资源拿走
+（taskset 绑单核）看收益是否消失。比再多跑几轮 A/B 都干净。<br>
+2. <b>结论里的数字要代回去读一遍</b> —— 脚本文字与表格数值方向相反时，表格不会报错，
+只有把「4 次」和「reps≈32」并排看才会发现。</div></section>
+
+<section><h2>六、交付与复现</h2>
+<table class="t"><tr><th>文件</th><th>说明</th></tr><tr><td><code>rust_ntt/main.rs</code></td><td>2777 行：新增双模 ILP 交错、43 项自检、10 类基准</td></tr><tr><td><code>rust_ntt/v6_bench_data.csv</code></td><td>本轮全部原始数据（7 条 track）</td></tr><tr><td><code>rust_ntt/v6_ab.log</code></td><td>四路 A/B 完整输出</td></tr><tr><td><code>rust_ntt/build.sh</code></td><td>一键编译 + 全部验证</td></tr><tr><td><code>rust_ntt_v6_report.html</code></td><td>本报告</td></tr><tr><td><code>rust_ntt_v6_sources.zip</code></td><td>完整源码包（含 v1~v6 六份报告与全部 CSV/日志）</td></tr></table>
+<div class="cmp">./rust_ntt fusedselftest       # 双模交错逐元素对拍
+./rust_ntt selftest            # 43 项全过
+PAI_PAR=1 ./rust_ntt bigint 22 41 ifma dual v5r
+taskset -c 0 env PAI_PAR=1 ./rust_ntt bigint 22 41 ifma dual v5r   # 收益消失
+PAI_AMORT_REPS=32 PAI_PAR=1 ./rust_ntt bigint 23 40 ifma dual vauto
+python3 bs_sizes.py            # bs 尺寸与补齐惩罚
+./flint_size_bench 243304 238236</div></section>
+
+<footer>Rust 1.100.1 · AVX-512 IFMA52 · π 二进制零改动 · 2026-12-05</footer>
+</div></body></html>
