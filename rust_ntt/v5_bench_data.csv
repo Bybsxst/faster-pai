@@ -1,0 +1,45 @@
+track,experiment,logN,metric_a,metric_b,ratio,verdict,note
+1_PAR,PAI_PAR_4round,16,4.73,4.15,1.139,正面,4/4 胜
+1_PAR,PAI_PAR_4round,18,17.70,13.63,1.298,正面,3/4 胜
+1_PAR,PAI_PAR_4round,20,72.42,64.33,1.126,正面,3/4 胜
+1_PAR,PAI_PAR_4round,22,368.88,281.63,1.310,正面,4/4 胜
+1_PAR,PAI_PAR_4round,23,783.89,607.31,1.291,正面,4/4 胜
+1_PAR,PAI_PAR_4round,24,1520.74,1316.78,1.155,正面,4/4 胜
+1_PAR,geomean,all,,,1.2171,正面,双模 p1/p2 分线程
+1_PAR,correctness,20,,,OK,正面,Rust vs GMP/FLINT 逐位一致
+1_PAR,correctness,22,,,OK,正面,
+1_PAR,correctness,23,,,OK,正面,
+1_PAR,correctness,24,,,OK,正面,
+2_INNER,PAR_plus_INNER,20,73.90,54.48,1.356,仅小尺寸,仅PAR/叠加 1.196x
+2_INNER,PAR_plus_INNER,22,382.44,279.75,1.367,否决,仅PAR/叠加 0.958x
+2_INNER,PAR_plus_INNER,23,733.08,627.13,1.169,否决,仅PAR/叠加 0.989x
+2_INNER,PAR_plus_INNER,24,1535.63,1302.66,1.179,否决,仅PAR/叠加 0.883x
+3_MATRIX,serial_vs_par,20,75.57,61.22,1.234,参考,v2
+3_MATRIX,serial_vs_par,22,439.46,329.37,1.334,参考,v2
+3_MATRIX,serial_vs_par,22,362.30,319.61,1.134,参考,vauto
+3_MATRIX,serial_vs_par,22,463.98,354.92,1.307,参考,v8
+3_MATRIX,serial_vs_par,23,766.17,660.50,1.160,参考,vauto
+3_MATRIX,serial_vs_par,24,1606.99,1275.48,1.260,参考,vauto
+3_MATRIX,serial_vs_par,24,1706.28,1198.44,1.424,参考,v8 并行收益最高
+4_TRI,rust_par_ms,23,701.54,261.91,2.679,仍慢FLINT,round1 GMP 1038.99
+4_TRI,rust_par_ms,23,702.90,245.12,2.868,仍慢FLINT,round2 GMP 1065.62
+4_TRI,rust_par_ms,23,643.62,238.94,2.694,仍慢FLINT,round3 GMP 1035.97
+4_TRI,rust_serial_ms,23,842.11,,1.000,参考,round1
+4_TRI,rust_vs_gmp,23,1038.99,701.54,1.481,快过GMP,round1
+5_NT,aligned_vs_nt,16,1.60,1.67,0.959,否决,基线 v5r 1.62
+5_NT,aligned_vs_nt,18,6.84,7.10,0.963,否决,基线 6.85
+5_NT,aligned_vs_nt,20,28.81,29.98,0.961,否决,基线 28.82
+5_NT,aligned_vs_nt,22,174.06,181.07,0.961,否决,基线 175.07
+5_NT,aligned_vs_nt,24,702.61,734.90,0.956,否决,基线 715.48
+5_NT,correctness,12,,,OK,正面,40 项自检全过
+6_V8REVERSAL,strict_4round,24,1154.42,1146.24,1.007,噪声,vauto→v8 3/4
+6_V8REVERSAL,strict_4round,24,1395.76,1340.09,1.042,噪声,v2→v8 3/4
+6_V8REVERSAL,strict_4round,24,1420.19,1409.04,1.008,噪声,vbest→v8 2/4
+6_V8REVERSAL,strict_4round,22,310.97,271.90,1.144,vauto胜,v8→vauto
+6_V8REVERSAL,strict_4round,23,746.29,648.57,1.151,vauto胜,v8→vauto
+6_V8REVERSAL,vbest_correctness,20,,,OK,正面,串行+并行 8 组逐位一致
+7_BANDWIDTH,eff_GBps_serial,22,20.2,12.2,1.656,radix2/vauto,16n=67.1MB 每趟
+7_BANDWIDTH,eff_GBps_serial,22,20.2,6.9,2.928,radix2/v8,
+7_BANDWIDTH,eff_GBps_serial,24,21.1,12.0,1.758,radix2/vauto,16n=268.4MB 每趟
+7_BANDWIDTH,eff_GBps_serial,24,21.1,7.6,2.776,radix2/v8,
+7_BANDWIDTH,bandwidth_floor,,,,,,单核 memcpy 19.6 GB/s 仅适用于 radix-2

@@ -1,0 +1,19 @@
+logN  对照                    A          B       A/B       B胜
+20    vauto→v2          66.04      64.42    1.025x      3/4
+22    v2→vauto         352.66     304.02    1.160x      4/4
+22    v8→vauto         310.97     271.90    1.144x      3/4
+23    v2→vauto         753.50     624.67    1.206x      4/4
+23    v8→vauto         746.29     648.57    1.151x      4/4
+24    vauto→v8        1154.42    1146.24    1.007x      3/4
+24    v2→v8           1395.76    1340.09    1.042x      3/4
+24    vbest→v8        1420.19    1409.04    1.008x      2/4
+
+=== vbest 逐位校验 ===
+  N=2^20 PAI_PAR=False : OK ✓
+  N=2^20 PAI_PAR=True  : OK ✓
+  N=2^22 PAI_PAR=False : OK ✓
+  N=2^22 PAI_PAR=True  : OK ✓
+  N=2^23 PAI_PAR=False : OK ✓
+  N=2^23 PAI_PAR=True  : OK ✓
+  N=2^24 PAI_PAR=False : OK ✓
+  N=2^24 PAI_PAR=True  : OK ✓

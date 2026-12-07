@@ -1,0 +1,62 @@
+track,experiment,logN,metric_a,metric_b,ratio,verdict,note
+1_AB,serial_v5r_ms,16,6.16,,,baseline,四路严格交替4轮取最小
+1_AB,serial_v5r_ms,18,26.19,,,baseline,
+1_AB,serial_v5r_ms,20,112.36,,,baseline,
+1_AB,serial_v5r_ms,22,508.73,,,baseline,
+1_AB,serial_v5r_ms,23,954.62,,,baseline,
+1_AB,serial_v5r_ms,24,2064.59,,,baseline,
+1_AB,fused_ms,16,7.24,,,单核交错,
+1_AB,fused_ms,18,28.97,,,单核交错,
+1_AB,fused_ms,20,132.38,,,单核交错,
+1_AB,fused_ms,22,527.67,,,单核交错,
+1_AB,fused_ms,23,1119.76,,,单核交错,
+1_AB,fused_ms,24,2823.70,,,单核交错,
+1_AB,par_ms,16,4.58,,,双线程,
+1_AB,par_ms,18,18.61,,,双线程,
+1_AB,par_ms,20,81.59,,,双线程,
+1_AB,par_ms,22,354.49,,,双线程,
+1_AB,par_ms,23,650.32,,,双线程,
+1_AB,par_ms,24,1336.41,,,双线程,
+1_AB,serial_over_fused,16,6.16,7.24,0.851,否决,
+1_AB,serial_over_fused,18,26.19,28.97,0.904,否决,
+1_AB,serial_over_fused,20,112.36,132.38,0.849,否决,
+1_AB,serial_over_fused,22,508.73,527.67,0.964,否决,
+1_AB,serial_over_fused,23,954.62,1119.76,0.853,否决,
+1_AB,serial_over_fused,24,2064.59,2823.70,0.731,否决,
+1_AB,serial_over_par,16,6.16,4.58,1.343,正面,
+1_AB,serial_over_par,18,26.19,18.61,1.407,正面,
+1_AB,serial_over_par,20,112.36,81.59,1.377,正面,
+1_AB,serial_over_par,22,508.73,354.49,1.435,正面,
+1_AB,serial_over_par,23,954.62,650.32,1.468,正面,
+1_AB,serial_over_par,24,2064.59,1336.41,1.545,正面,
+1_AB,geomean_SF,all,,,0.8556,否决,单核交错慢17%
+1_AB,geomean_SP,all,,,1.4277,正面,口径=v5r强制radix4
+1_AB,geomean_FP,all,,,1.6687,正面,双线程比交错快67%
+1_AB,F_win_rounds,16,1,4,0.25,否决,
+1_AB,F_win_rounds,18,0,4,0.000,否决,
+1_AB,F_win_rounds,20,0,4,0.000,否决,
+1_AB,F_win_rounds,22,0,4,0.000,否决,
+1_AB,F_win_rounds,23,0,4,0.000,否决,
+1_AB,F_win_rounds,24,0,4,0.000,否决,
+2_PIN,taskset_dual,22,543.16,349.18,1.556,正面,不绑核
+2_PIN,taskset_single,22,509.42,533.57,0.955,决定性,绑到单核后收益消失
+3_ASM,dif4_ifma_bytes,,2752,,,参考,613指令 20条vpmadd52 90栈引用
+3_ASM,dif4_pair_bytes,,4128,,,解释,913指令 40条vpmadd52 143栈引用
+3_ASM,stack_ref_ratio,,90,143,1.589,解释,寄存器压力增59%
+4_MEM,VmHWM_serial_MB,23,664.6,,,参考,轮询/proc VmHWM
+4_MEM,VmHWM_fused_MB,23,704.5,,,解释,只多40MB 不是翻倍
+4_MEM,VmHWM_par_MB,23,664.6,,,参考,
+5_AMORT,reps_1_build_ms,23,349.87,708.36,0.494,参考,单次建表占净卷积49%
+5_AMORT,reps_8_share,23,,,5.7,完全摊平,AMORT实测
+5_AMORT,reps_32_share,23,,,1.4,完全摊平,AMORT实测
+5_AMORT,bucket_2_13,13,8192,0.3,0.000,完全摊平,每尺寸调用次数
+5_AMORT,bucket_2_20,20,64,43.8,0.009,完全摊平,
+5_AMORT,bucket_2_23,23,8,350.0,0.062,顶层6.2%,单次多摊43.75ms
+5_AMORT,bucket_2_24,24,4,700.0,0.120,顶层12.0%,单次多摊175ms
+5_AMORT,total_build_share,all,1400,54052,0.0259,非主要障碍,全FLINT段建表总支出2.59%
+6_CORRECT,fused_vs_dual,8,,,OK,正面,逐元素一致
+6_CORRECT,fused_vs_dual,10,,,OK,正面,
+6_CORRECT,fused_vs_dual,12,,,OK,正面,
+6_CORRECT,fused_vs_dual,14,,,OK,正面,
+6_CORRECT,selftest_total,,,43,43,1.000,正面,43项全过 FAIL=0
+7_PI,pai_final_md5,,,97496405a33c,,未改动,π仍18.9s

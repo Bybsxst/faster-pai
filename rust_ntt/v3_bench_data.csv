@@ -1,0 +1,30 @@
+section,logN,base,mode,metric,value_a,value_b,ratio,note
+bench4,14,,single,radix2_ms,0.16,0.17,0.941,radix4 前向 NTT
+bench4,16,,single,radix2_ms,0.75,0.78,0.952,
+bench4,18,,single,radix2_ms,3.08,3.27,0.943,
+bench4,20,,single,radix2_ms,12.94,13.44,0.963,
+bench4,22,,single,radix2_ms,81.11,62.71,1.293,仅此规模 radix4 净赢
+ablation,16,44,dual,v2_ms,6.62,6.36,1.070,v5=A'+B
+ablation,18,43,dual,v2_ms,26.36,26.32,1.002,
+ablation,20,42,dual,v2_ms,115.18,110.46,1.043,
+ablation,22,41,dual,v2_ms,702.28,633.49,1.109,
+ablation,18,17,single,v2_ms,15.09,15.36,0.983,
+ablation,20,16,single,v2_ms,64.08,65.21,0.983,
+ablation,22,15,single,v2_ms,334.30,351.33,0.952,
+ablation_r4,22,41,dual,v5_ms,633.49,536.45,1.181,纯 radix-4
+ablation_r4,22,15,single,v5_ms,351.33,298.19,1.178,
+vauto,22,41,dual,v2_ms,632.08,541.02,1.168,3/3 全胜
+vauto,23,40,dual,v2_ms,1284.81,1094.69,1.174,3/3 全胜 奇数logn兜底
+vauto,24,39,dual,v2_ms,2552.95,2239.95,1.140,3/3 全胜
+wtfast,20,42,dual,build_ms,42.54,16.43,2.589,向量w表
+wtfast,22,41,dual,build_ms,178.04,79.38,2.243,
+wtfast,23,40,dual,build_ms,358.69,153.43,2.338,
+wtfast,24,39,dual,build_ms,709.80,311.23,2.281,几何平均2.359x
+wtfast,23,40,dual,conv_ms,1091.54,1086.92,1.004,内容相同应≈1
+amort,23,40,dual,reps2_pct,13.4,6.8,1.971,建表占比
+amort,23,40,dual,reps4_pct,7.4,3.3,2.242,
+amort,23,40,dual,reps8_pct,3.9,1.8,2.167,
+pitop,23,40,dual,cross,gmp1509.27,rust1086.92,1.389,Rust 快过 GMP
+pitop,23,40,dual,cross,flint342.09,rust1086.92,0.315,仍慢 FLINT 3.2x
+memory,24,39,dual,peak_mb,1259,,,N=2^24 双模
+memory,23,40,dual,peak_mb,665,,,N=2^23 双模

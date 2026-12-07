@@ -1,0 +1,40 @@
+track,metric,logN,value_a,value_b,ratio,note,verdict
+1_stage4,level_ms,22,20.86,18.87,1.105,各级耗时 18.87~22.93ms 与 q 无关,每级恒定
+1_stage4,small_q_share,22,38.92,219.36,0.177,标量小q级占17.7% 但耗时与向量级相同,非瓶颈
+2_transpose,speedup,10,2.75,7.51,2.734,8x8分块转置 vs 朴素,正面
+2_transpose,speedup,11,14.38,35.66,2.480,,正面
+2_transpose,speedup,12,59.72,140.61,2.354,,正面
+2_transpose,speedup,13,246.81,610.83,2.475,,正面
+3_4step,conv_ms,16,2.90,6.24,0.465,radix4 / 4step,否决
+3_4step,conv_ms,18,12.59,29.20,0.431,,否决
+3_4step,conv_ms,20,53.63,122.45,0.438,,否决
+3_4step,conv_ms,22,234.48,503.28,0.466,,否决
+3_4step,conv_ms,24,980.83,2104.75,0.466,,否决
+3_4step,breakdown_ms,22,13.92,15.60,0.105,T1 / T2 转置占 22.2%,
+3_4step,breakdown_ms,22,51.32,48.28,0.386,行NTT1 / 行NTT2,
+3_4step,breakdown_ms,22,3.77,76.19,0.028,twiddle / 朴素DIF正变换同窗口,
+3_4step,upper_bound,22,103.37,76.19,1.357,消转置后仍慢,结构性否决
+3_4step,upper_bound,22,94.32,76.19,1.238,消转置+消bitrev上界仍慢24%,结构性否决
+4_radix8,quick_single,24,1778.05,1181.05,1.506,单轮单模假象 1.5x,被严格AB推翻
+4_radix8,ab_dual,16,6.44,8.85,0.727,vauto/v8 4轮交替 0/4,否决
+4_radix8,ab_dual,18,28.27,30.53,0.926,2/4,否决
+4_radix8,ab_dual,20,121.64,162.82,0.747,0/4,否决
+4_radix8,ab_dual,22,547.53,650.42,0.842,0/4,否决
+4_radix8,ab_dual,23,1084.28,1447.90,0.749,0/4,否决
+4_radix8,ab_dual,24,2217.71,2568.48,0.863,0/4,否决
+4_radix8,ab_single,22,286.22,317.15,0.902,0/4,否决
+4_radix8,ab_single,24,1164.64,1167.68,0.997,3/4 仅打平,否决
+4_radix8,geo_mean,all,,,0.8394,vauto/v8 几何平均,否决
+5_bs,rust_pad_avg,all,1.371,2.0,0.686,Rust 2幂补齐平均因子,无反超段
+5_bs,rust_pad_big,all,1.380,2.0,0.690,FLINT段16380次乘法,无反超段
+5_bs,distinct_N,all,12,,,FLINT段只需12个不同2幂N,表可摊销但浪费固定
+5_bs,flint_scan,133817,52.640,13.354,3.942,GMP/FLINT ms 平滑无台阶(np2),
+5_bs,flint_scan,170312,75.406,19.389,3.889,,,
+5_bs,flint_scan,206808,81.278,21.123,3.848,,,
+5_bs,flint_scan,243304,88.623,25.750,3.442,,,
+5_bs,flint_scan,267634,124.219,28.295,4.390,,,
+5_bs,flint_scan,304130,148.428,33.483,4.433,,,
+5_bs,flint_scan,340625,159.817,41.669,3.835,,,
+5_bs,flint_scan,389286,158.034,43.311,3.649,,,
+5_bs,flint_scan,437947,198.714,47.803,4.157,,,
+5_bs,verify,all,,,39,自检 OK 数 / FAIL 0,
