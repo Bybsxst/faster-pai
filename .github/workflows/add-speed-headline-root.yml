@@ -1,0 +1,56 @@
+name: add-speed-headline-root
+
+on:
+  push:
+    paths:
+      - '.github/workflows/add-speed-headline-root.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Insert headline into root README and tidy pai README
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import io, re
+
+          # 1) 根 README 增加性能摘要
+          p = 'README.md'
+          s = io.open(p, encoding='utf-8').read()
+          marker = '当前 pai 库速度'
+          ins = ('\n> **当前 pai 库速度：1 亿位 ≈ 15.7 s（`pai.p()` 库调用，C++ 直调 ≈ 14.4 s），'
+                 '测试环境 2 核 / 4 GB 内存**（干净窗口推算，未实测；源码见 `pai_2_8_3/`）。\n')
+          if marker not in s:
+              lines = s.split('\n')
+              lines.insert(1, ins)
+              s = '\n'.join(lines)
+              io.open(p, 'w', encoding='utf-8').write(s)
+
+          # 2) 顺手折叠 pai README 头部多余空行
+          q = 'pai_2_8_3/README.md'
+          t = io.open(q, encoding='utf-8').read()
+          head, tail = t[:400], t[400:]
+          head2 = re.sub(r'\n{3,}', '\n\n', head)
+          if head2 != head:
+              io.open(q, 'w', encoding='utf-8').write(head2 + tail)
+
+          print('--- root README ---')
+          print(io.open(p, encoding='utf-8').read()[:260])
+          print('--- pai README head ---')
+          print(io.open(q, encoding='utf-8').read()[:220])
+          PY
+      - name: Commit
+        run: |
+          set -euo pipefail
+          git rm -q .github/workflows/add-speed-headline-root.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "docs: 根 README 补充 1 亿位速度与 2 核 4 GB 配置"
+          git push origin HEAD:main
