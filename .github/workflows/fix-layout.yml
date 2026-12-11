@@ -1,0 +1,30 @@
+name: fix-layout
+
+on:
+  push:
+    paths:
+      - '.github/workflows/fix-layout.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reorganize
+        run: |
+          set -euo pipefail
+          git checkout 5ae2360 -- README.md
+          mkdir -p pai_2_8_3
+          git mv build_wheels.py flint_bridge.c pi_flint.cpp pi_flint.cpp.bak_v282 pyproject.toml str_powers_probe.c str_split_probe.c v13_ab.log v13_bench_data.csv v13_flintT20m.log pai_2_8_3/
+          git rm -q .github/workflows/fix-layout.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix: 2.8.3 源码归位到 pai_2_8_3/ 并还原仓库 README"
+          git push origin HEAD:main
