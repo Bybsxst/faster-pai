@@ -1,0 +1,107 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>pai 2.8.3：1.1905x，收尾阶段线程池被静默关了十几轮</title>
+<style>
+:root{--bg:#0b0f14;--card:#151b23;--line:#262f3d;--txt:#e6edf3;--dim:#8b949e;--acc:#58d1c1;--acc2:#f0b429;--bad:#ff7b72;--ok:#3fb950}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#070a0e,#0b0f14 40%);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.7;padding:18px 12px 60px}
+.wrap{max-width:960px;margin:0 auto}header{text-align:center;padding:22px 12px 12px}h1{font-size:20px;margin:0 0 6px}.sub{color:var(--dim);font-size:13px}
+.v{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:14px;padding:18px 16px;margin:16px 0}.v .big{font-size:17px;font-weight:800;color:var(--acc);margin-bottom:6px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:12px;margin:16px 0}.m{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center}.m .n{font-size:18px;font-weight:800;color:var(--acc)}.m .k{font-size:12px;color:var(--dim);margin-top:4px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 14px;margin:16px 0}h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}h2::before{content:"";width:4px;height:16px;background:var(--acc);border-radius:2px}
+.t{width:100%;border-collapse:collapse;font-size:11.5px;font-family:Consolas,monospace}.t th,.t td{border:1px solid var(--line);padding:5px 6px;vertical-align:top}.t th{background:#1c2430;color:var(--dim)}.t tr:nth-child(even){background:#131922}
+.hi{color:var(--acc);font-weight:700}.bad{color:var(--bad);font-weight:700}code{background:#0b0f14;padding:1px 5px;border-radius:4px;color:var(--acc)}
+.cmp{background:#0b0f14;border:1px solid var(--line);border-radius:12px;padding:14px;font-family:Consolas,monospace;font-size:12px;color:#c9d1d9;white-space:pre;overflow-x:auto}
+.warn{border-left:3px solid var(--bad);background:rgba(255,123,114,.07);padding:10px 12px;border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+.note{border-left:3px solid var(--acc2);background:rgba(240,180,41,.07);padding:10px 12px;border-radius:0 8px 8px 0;font-size:13px;margin:10px 0}
+footer{text-align:center;color:#5a6472;font-size:11.5px;margin-top:26px}</style></head><body><div class="wrap">
+<header><h1>pai 2.8.3：收尾阶段的线程池被静默关掉了</h1>
+<div class="sub">1 亿位 1.1905x（4/4 全胜）· 2000 万位 1.1906x 交叉印证 · 一行挂起调用放错了地方</div></header>
+
+<div class="v"><div class="big">近期最大的一次提速，来自一个 2.7.0 起就存在的接线错误</div>
+<div style="font-size:13.5px;color:#c9d1d9">
+<code>computeSqrt()</code> 这个 lambda 第一行是
+<code>flint_bridge_suspend_threads()</code> —— 注释写的是「独立线程里挂起，
+避免与 bs 的 2 个 OpenMP 子树超订」。<b>但默认路径是
+<code>else computeSqrt();</code>：在主线程、且 bs 已经结束后执行。</b>
+<br><br><code>flint_bridge_suspend_threads()</code> 改的是<b>调用线程 TLS</b> 的
+<code>_flint_num_workers</code>，于是主线程的 2 个 worker 被永久关掉且<b>无人恢复</b>。
+之后 <b>pow / sqrt / div / mul / str 五个阶段全部退化成单线程</b>。
+<br><br>修复：挂起只保留在真正与 bs 重叠的 <code>ovTh</code> 独立线程内；
+默认主线程路径不再挂起。1 亿位收尾合计从 10092 → 5684 ms（省 <b>4408 ms</b>），
+bs 完全不变。<b>1.1905x，4/4 全胜，8 次结果 md5 全一致 ✓</b>。</div></div>
+
+<div class="metrics">
+<div class="m"><div class="n">1.1905x</div><div class="k">1 亿位<br>4/4 全胜</div></div>
+<div class="m"><div class="n">1.1906x</div><div class="k">2000 万位<br>4/4 全胜</div></div>
+<div class="m"><div class="n">−4408 ms</div><div class="k">收尾阶段<br>10092→5684</div></div>
+<div class="m"><div class="n">5 个</div><div class="k">被单线程化的<br>阶段</div></div>
+<div class="m"><div class="n">85 / 85</div><div class="k">测试全过<br>逐位一致</div></div>
+<div class="m"><div class="n">2.7.0</div><div class="k">bug 引入<br>的版本</div></div>
+</div>
+
+<section><h2>一、诊断链：从「内存墙让开」到根因</h2>
+<p style="font-size:13.5px;color:#c9d1d9">本轮起点是 2.8.1 启用截断后省了 611 MB，
+于是想复查 v7 那条「<code>flintT=3</code> 单次乘法快 1.33x、但 1 亿位 pard=1 会 OOM」的旧结论。</p>
+<div class="cmp">① flintT=3 pard=1 现在 <b>不再 OOM</b>（rc=0，2196 MB）→ 内存墙确实让开了
+② 但 2000 万位 4 配置 × 4 轮：T=2 仍最优，T=3 只有 0.9947x（噪声）
+③ str 分步探针 T=1 5282 / <b>T=2 2738 ms（1.93x）</b> → radix 本身明明能并行
+④ 真实 pai 的 str 对 flintT <b>完全不响应</b>：T=1/2/3 = 5437 / 5397 / 5471 ms
+   sqrt / div / mul 同样不响应 → <b>矛盾点：参数根本没生效</b>
+⑤ 加 <code>flint_get_num_threads()</code> 诊断：
+   set_threads 后 = 2/3 ✓   suspend 返回 1   resume 后 = 2/3 ✓
+   POOL.release 后 = 2     <b>computeSqrt 后 = 1</b>   mul/div/str 全程 = 1
+⑥ 读源码：lambda 第一行 <code>flint_bridge_suspend_threads();</code> 且无恢复
+⑦ 两个修法 A/B：computeSqrt 后恢复 = 1.157x；<b>根本不挂起 = 1.214x</b>（1000万位）
+   → 采纳后者，因为 sqrt 与 pow 本身也该并行</div>
+<div class="warn"><b>「参数完全不响应」是比「参数慢」强得多的信号。</b>
+慢可以是带宽、超订、常数开销；完全不响应只说明一件事：<b>接线没接上</b>。
+这条和 <code>pard=</code> off-by-one、TLS 能力宏漏编、<code>mpn_mul</code> 顺序约束是同族第 18 次。</div></section>
+
+<section><h2>二、修复前后：逐阶段对照（1 亿位 inst 实测）</h2>
+<table class="t"><tr><th>阶段</th><th>修复前 ms</th><th>修复后 ms</th><th>加速</th></tr><tr><td>bs 二进制分裂</td><td>15009.2</td><td>15033.9</td><td>1.002x（不变，符合预期）</td></tr><tr><td><b>pow</b> 10^(2d) 构造</td><td>798.7</td><td><b>453.7</b></td><td>1.760x</td></tr><tr><td><b>sqrt</b></td><td>1536.4</td><td><b>1025.1</b></td><td>1.498x</td></tr><tr><td><b>div</b></td><td>1439.5</td><td><b>842.2</b></td><td>1.709x</td></tr><tr><td><b>mul</b></td><td>853.8</td><td><b>638.0</b></td><td>1.338x</td></tr><tr><td><b>str</b> 十进制转换</td><td>5463.6</td><td><b>3179.0</b></td><td>1.719x</td></tr><tr><td><b>收尾合计</b></td><td><b>10091.9</b></td><td><b>5683.7</b></td><td><b>省 4408 ms</b></td></tr><tr><td><b>TOTAL</b></td><td>25125.9</td><td><b>21197.3</b></td><td><b>1.185x</b></td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9">阶段分解的 1.185x 与严格 A/B 的 1.1905x 互相印证。
+修复后 str 3179 ms 与 radix 探针 T=2 的 2738 ms 终于对得上（差值约 440 ms
+正是冷启动构造 powers 表，2.8.2 已实测）。</p></section>
+
+<section><h2>三、严格 A/B（两规模、同窗口交替）</h2>
+<div class="cmp">1 亿位 · 4 轮（平均节流 59.0%）
+  轮次      A 2.8.2      B 2.8.3      A/B      md5
+   1       25024.5       20842.9     1.2006x    OK ✓
+   2       24774.8       21105.7     1.1738x    OK ✓
+   3       25266.3       21148.8     1.1947x    OK ✓
+   4       25246.3       21161.5     1.1930x    OK ✓
+
+  <b>几何 1.1905x，B 逐轮胜 4/4，取最小比 1.1886x</b>
+  8 次结果 md5 全一致 ✓   峰值 2196 → 2382 MB
+
+2000 万位 · 4 轮：4032/3472、4033/3374、4141/3377、4016/3402
+  <b>几何 1.1906x，4/4 全胜，取最小比 1.1905x</b> —— 与 1 亿位几乎完全一致</div>
+<p style="font-size:13.5px;color:#c9d1d9">峰值 +186 MB 是 worker 真的跑起来后各自持缓冲区，
+仍在 4 GB 配额内。本轮窗口节流 59%、绝对 21.1 s 不可引用，只采信相对值。</p></section>
+
+<section><h2>四、修复后重扫 flintT：T=2 仍是最优</h2>
+<p style="font-size:13.5px;color:#c9d1d9">线程池真生效后，最优档位可能改变，必须重扫：</p>
+<table class="t"><tr><th>配置</th><th>1 亿位单轮 ms</th><th>2000 万位 3 轮相对 T=2</th><th>判定</th></tr><tr><td>flintT=1</td><td>25166.6</td><td>0.8298x（T=1 明显慢，3/3）</td><td>VETO</td></tr><tr><td><b>flintT=2（默认）</b></td><td><b>21222.5</b></td><td>—</td><td><b>保持</b></td></tr><tr><td>flintT=3</td><td>22919.4</td><td>0.9925x（噪声内）</td><td>VETO，慢 8%</td></tr><tr><td>flintT=4</td><td>21748.8</td><td>0.9552x（3/3 负）</td><td>VETO，慢 2.5%</td></tr></table>
+<p style="font-size:13.5px;color:#c9d1d9">2 核配额下两个 worker 正好；3/4 只是超订。
+顺带确认 <b>v7「T=3 单次乘法快 1.33x」在端到端始终不可达</b> —— 当年归因于 OOM，
+现在内存够了，真正原因是整条收尾链路的带宽与任务粒度。</p></section>
+
+<section><h2>五、边界矩阵与已知限制</h2>
+<table class="t"><tr><th>项</th><th>结果</th></tr><tr><td>11 项配置逐位一致</td><td><code>threads=1</code> / <code>pard=0,3</code> / <code>overlap=1</code> / <code>flintT=1,3,4</code> / <code>repeat=2</code> / gmp 默认 / gmp+overlap / gmp+threads=1 —— <b>全 OK ✓</b></td></tr><tr><td>1 亿位全量逐位</td><td>与参考 100000002 字节一致 ✓；独立安装 wheel 端到端一致 ✓</td></tr><tr><td>BBP 跳位</td><td>d=8.3e7 → 2/2 一致（42.3 s），改并行后尾部复核 ✓</td></tr><tr><td>测试 / wheel</td><td>85 项全过；两 wheel 重复项 0、RECORD 逐条 hash OK、<code>pai_bin</code> 0o100755；Termux 无 <code>_bin</code> 降级 gmp ✓</td></tr><tr><td><b>stdout <code>--out=-</code></b></td><td>不带 <code>PAI_LIB_QUIET=1</code> 会混入一行 <code>"11.866 OK 4.5"</code> 摘要（15 字节）。<b>这是既有设计</b>：<code>--quiet</code> 只关阶段分解、保留一行摘要供基准脚本解析；库侧始终设环境变量，不受影响。如实标注，不改。</td></tr><tr><td>测试脚本自身</td><td>初版把 <code>gmp</code> 当 positional 后端名传，实际 C++ 是「不传 <code>flint</code> 即 GMP」，报 <code>未知参数: gmp</code>。旧二进制同样报错 → <b>不是回归</b>，已修正用例。</td></tr></table></section>
+
+<section><h2>六、状态与交付</h2>
+<table class="t"><tr><th>项</th><th>值</th></tr><tr><td>版本</td><td>pai 2.8.3（主 wheel 约 626 KB / Termux 版约 53 KB 纯 Python）</td></tr><tr><td>二进制 md5</td><td><code>c293c7fc41b6…</code> → <code>36f2e8f7e996…</code></td></tr><tr><td>改动量</td><td>C++ 一处：把 <code>suspend_threads()</code> 从 lambda 移进 <code>ovTh</code> 独立线程包装</td></tr><tr><td><b>1 亿位现在多久</b></td><td>干净窗口推算：库约 <b>15.7 s</b>、C++ 直调约 <b>14.4 s</b>（18.7 / 17.2 ÷ 1.1905，<b>未实测</b>）</td></tr><tr><td>本轮实测</td><td>节流 59% 窗口下直调 21.1 s、独立安装库 21.46 s —— <b>不可引用</b></td></tr><tr><td>累计</td><td>93.38 s → 约 15.7 s ≈ <b>5.95x</b>（跨窗口绝对秒数，仅约数）</td></tr><tr><td>峰值</td><td>2382 MB / 4 GB</td></tr></table>
+<div class="cmp">pai-2.8.3-py3-none-any.whl          含 FLINT 加速二进制
+pai-2.8.3+termux-py3-none-any.whl   纯 Python，手机装
+v13_bench_data.csv                  本轮全部原始数据（10 条 track）
+v13_flintT20m.log / v13_ab.log      参数扫描与 A/B 原始日志
+pai_final_282 / pai_v283            修复前后二进制（可复现 A/B）
+str_split_probe.c / str_powers_probe.c   radix 分步探针</div>
+<div class="note"><b>最值钱的一条</b>：一段为「另一种执行模式」写的防御代码，
+在默认路径上变成了全局降级 —— 而且它不崩溃、不报错，只让四个阶段悄悄慢一半。
+十几轮里所有 <code>flintT</code> 扫描都显示「无收益」，被归因为「2 核带宽受限」；
+直到这轮第一次把「真实 pai 的阶段耗时」和「独立探针」放在一起，
+才发现两者差了两倍。<b>不一致比慢更值得查。</b></div></section>
+
+<footer>pai 2.8.3 · 1 亿位逐位一致 + BBP 尾部校验 · 2026-12-10</footer>
+</div></body></html>
