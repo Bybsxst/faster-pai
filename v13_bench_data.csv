@@ -1,0 +1,77 @@
+track,experiment,scale,value_a,value_b,ratio,verdict,note
+1_ROOT,computeSqrt_suspend_in_mainthread,,,BUG,,,BUG,lambda 第一行 suspend_threads 无恢复
+1_ROOT,affected_stages,,,5,,,context,"pow/sqrt/div/mul/str 全部单线程"
+1_ROOT,designed_for,,,ovTh,,,context,注释说独立线程防超订 但默认路径在主线程
+1_ROOT,introduced,,,2.7.0,,,context,挂起/恢复机制引入时
+1_ROOT,class,,,18,,,context,静默错误同族第18次
+2_DIAG,flintT3_no_OOM,100000000,24697.539,,OK,context,2.8.1 省611MB后内存墙让开
+2_DIAG,flintT_20m_scan_geomean,20000000,,,0.9947,noise,4配置4轮 T=2最优但全在噪声内
+2_DIAG,str_probe_T1_ms,100000000,5282.32,,,measured,radix_set_mpn
+2_DIAG,str_probe_T2_ms,100000000,2738.36,,,measured,1.93x 证明radix本身能并行
+2_DIAG,str_probe_T3_ms,100000000,3328.17,,,measured,超订
+2_DIAG,str_probe_T4_ms,100000000,2769.46,,,measured,约等于T2
+2_DIAG,real_pai_str_T1_ms,100000000,5437.27,,,measured,对flintT不响应
+2_DIAG,real_pai_str_T2_ms,100000000,5396.56,,,measured,恒5400 矛盾点
+2_DIAG,real_pai_str_T3_ms,100000000,5470.997,,,measured,
+2_DIAG,dbg_set_threads_nthreads,,,2,,,measured,flintT=2
+2_DIAG,dbg_suspend_savedWorkers,,,1,,,measured,
+2_DIAG,dbg_resume_nthreads,,,2,,,measured,恢复正确
+2_DIAG,dbg_computeSqrt_after_nthreads,,,1,,,BUG,根因定位
+2_DIAG,dbg_str_nthreads,,,1,,,measured,收尾阶段恒1
+3_FIX,fixA_resume_after_sqrt,10000000,1871.495,1616.978,1.1573,VETO,只恢复后续阶段
+3_FIX,fixB_no_suspend_mainthread,10000000,1871.495,1541.989,1.2137,ADOPT,根本不挂起 sqrt也并行
+3_FIX,fixB_sqrt_ms,10000000,124.237,68.716,1.808,ADOPT,
+3_FIX,fixB_div_ms,10000000,128.861,48.701,2.646,ADOPT,
+3_FIX,fixB_mul_ms,10000000,81.836,48.609,1.684,ADOPT,
+3_FIX,fixB_str_ms,10000000,419.173,293.800,1.427,ADOPT,
+4_AB,1e8_round1_A_ms,100000000,25024.5,20842.9,1.2006,ADOPT,
+4_AB,1e8_round2_A_ms,100000000,24774.8,21105.7,1.1738,ADOPT,
+4_AB,1e8_round3_A_ms,100000000,25266.3,21148.8,1.1947,ADOPT,
+4_AB,1e8_round4_A_ms,100000000,25246.3,21161.5,1.1930,ADOPT,
+4_AB,1e8_geomean,100000000,,,1.1905,ADOPT,4/4全胜
+4_AB,1e8_best_ratio,100000000,24774.8,20842.9,1.1886,ADOPT,取最小
+4_AB,1e8_md5_all_equal,,,8,OK,PASS,8次全一致
+4_AB,1e8_avg_throttle,100000000,,,59.0,context,
+4_AB,2e7_geomean,20000000,,,1.1906,ADOPT,4/4全胜 交叉印证
+4_AB,2e7_best_ratio,20000000,4016.2,3373.5,1.1905,ADOPT,
+5_STAGE,bs_ms_before,100000000,15009.236,,,measured,
+5_STAGE,bs_ms_after,100000000,15033.909,15009.236,1.0016,noise,不变 符合预期
+5_STAGE,pow_ms_before,100000000,798.7,,,measured,
+5_STAGE,pow_ms_after,100000000,453.7,798.7,1.760,ADOPT,
+5_STAGE,sqrt_ms_before,100000000,1536.402,,,measured,
+5_STAGE,sqrt_ms_after,100000000,1025.058,1536.402,1.498,ADOPT,
+5_STAGE,div_ms_before,100000000,1439.456,,,measured,
+5_STAGE,div_ms_after,100000000,842.226,1439.456,1.709,ADOPT,
+5_STAGE,mul_ms_before,100000000,853.800,,,measured,
+5_STAGE,mul_ms_after,100000000,638.014,853.800,1.338,ADOPT,
+5_STAGE,str_ms_before,100000000,5463.579,,,measured,
+5_STAGE,str_ms_after,100000000,3178.989,5463.579,1.719,ADOPT,
+5_STAGE,tail_sum_ms_before,100000000,10091.9,,,measured,收尾合计
+5_STAGE,tail_sum_ms_after,100000000,5683.7,,,ADOPT,省4408ms
+5_STAGE,total_ms_before,100000000,25125.9,,,measured,
+5_STAGE,total_ms_after,100000000,21197.3,25125.9,1.185,ADOPT,与A/B吻合
+6_MEMORY,peak_before_MB,100000000,2196,,,measured,
+6_MEMORY,peak_after_MB,100000000,2382,,,ADOPT,+186MB worker真跑起来 4GB内
+7_FLINTT,1e8_T1_total_ms,100000000,25166.609,,,VETO,
+7_FLINTT,1e8_T2_total_ms,100000000,21222.487,,,optimal,保持默认
+7_FLINTT,1e8_T3_total_ms,100000000,22919.350,,,VETO,慢8%
+7_FLINTT,1e8_T4_total_ms,100000000,21748.839,,,VETO,慢2.5%
+7_FLINTT,2e7_T2_over_T1_geomean,20000000,,,0.8298,ADOPT,T1明显慢 3/3
+7_FLINTT,2e7_T2_over_T3_geomean,20000000,,,0.9925,noise,
+7_FLINTT,2e7_T2_over_T4_geomean,20000000,,,0.9552,VETO,3/3
+8_BOUNDARY,matrix_cases,,,11,11,PASS,threads1/pard0/pard3/overlap/flintT1-4/repeat2/gmp
+8_BOUNDARY,gmp_flag_correction,,,BUG,PASS,context,测试脚本误写positional gmp 实为不传flint
+8_BOUNDARY,stdout_needs_PAI_LIB_QUIET,,,known,PASS,context,"--out=- 不带环境变量会混入摘要行 库侧始终设置"
+9_CORRECT,selftest_1e8,,,OK,PASS,100000002字节逐位一致
+9_CORRECT,bbp_d8_3e7,,,2/2,PASS,42.3s独立复核
+9_CORRECT,installed_wheel_1e8_s,100000000,21.46,,OK,PASS,独立环境逐位一致
+9_CORRECT,pytest,,,85,85,PASS,
+9_CORRECT,termux_6000,,,OK,PASS,无_bin降级gmp
+9_CORRECT,bin_md5_old,,,c293c7fc41b6,,info,
+9_CORRECT,bin_md5_new,,,36f2e8f7e996,,info,
+9_CORRECT,bin_external_attr,,,0o100755,PASS,
+9_CORRECT,wheel_record,,,OK,PASS,两wheel RECORD逐条hash 重复项0
+10_CURRENT,window_1e8_direct_s,100000000,21.10,,,context,节流59% 不可引用
+10_CURRENT,lib_clean_estimate_s,100000000,15.7,,,estimate,18.7/1.1905 未实测
+10_CURRENT,direct_clean_estimate_s,100000000,14.4,,,estimate,17.2/1.1905 未实测
+10_CURRENT,cumulative_x,,,5.95,,,estimate,93.38/15.7 跨窗口仅约数

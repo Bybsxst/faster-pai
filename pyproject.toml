@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pai"
+version = "2.8.3"
+description = "高精度 π 计算库 —— Chudnovsky 二进制分裂 + FLINT/GMP 加速，1 亿位约 20~30 秒（随负载）"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "pai contributors" }]
+keywords = ["pi", "chudnovsky", "gmp", "flint", "arbitrary-precision", "mpmath"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.urls]
+Homepage = "https://example.com/pai"
+
+[tool.setuptools]
+packages = ["pai"]
+
+[tool.setuptools.package-data]
+pai = ["py.typed", "_bin/*", "_bin/*/*"]
