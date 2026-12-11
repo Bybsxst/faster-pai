@@ -1,0 +1,31 @@
+name: fix-gmp-header
+
+on:
+  push:
+    paths:
+      - '.github/workflows/fix-gmp-header.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore exact prototypes
+        run: |
+          set -euo pipefail
+          f=pai_2_8_3/fakegmp/gmp.h
+          sed -i '131s/.*/mp_limb_t  mpn_addmul_2(mp_ptr, mp_srcptr, mp_size_t, mp_srcptr);/' $f
+          sed -i '158s/.*/mp_limb_t  mpn_mul_1c(mp_ptr, mp_srcptr, mp_size_t, mp_limb_t, mp_limb_t);/' $f
+          sed -i '159s/.*/mp_limb_t  mpn_mul_2(mp_ptr, mp_srcptr, mp_size_t, mp_srcptr);/' $f
+          sed -i '168s/.*/mp_limb_t  mpn_pow_1(mp_ptr, mp_srcptr, mp_size_t, mp_limb_t, mp_ptr);/' $f
+          wc -c $f
+          git rm -q .github/workflows/fix-gmp-header.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix: 修正 gmp.h 四行函数原型为原始声明"
+          git push origin HEAD:main
